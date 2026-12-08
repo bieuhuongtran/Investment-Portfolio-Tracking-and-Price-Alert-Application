@@ -1,0 +1,22 @@
+[
+  {
+    "asset_id": "stock:AAPL",
+    "symbol": "AAPL",
+    "asset_type": "stock",
+    "price": "200.00",
+    "currency": "USD",
+    "timestamp": "2026-12-08T08:00:00Z",
+    "fetched_at": "2026-12-08T08:00:05Z",
+    "source": "fixture"
+  },
+  {
+    "asset_id": "crypto:BTC",
+    "symbol": "BTC",
+    "asset_type": "crypto",
+    "price": "95000.00",
+    "currency": "USD",
+    "timestamp": "2026-12-08T08:00:00Z",
+    "fetched_at": "2026-12-08T08:00:05Z",
+    "source": "fixture"
+  }
+]
