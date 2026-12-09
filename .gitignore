@@ -1,0 +1,31 @@
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets
+.env
+.env.*
+!.env.example
+.aws/
+credentials
+credentials.json
+*.pem
+*.key
+
+# Frontend
+node_modules/
+dist/
+build/
+
+# AWS
+.aws-sam/
+
+# Temporary files
+*.log
+*.tmp
+.vscode/
+.idea/

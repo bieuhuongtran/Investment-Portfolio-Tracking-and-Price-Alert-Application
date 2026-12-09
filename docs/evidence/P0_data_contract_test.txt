@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /home/bieuhuong/miniforge3/envs/cloud-portfolio/bin/python
+cachedir: .pytest_cache
+rootdir: /home/bieuhuong/cloud-computing/Investment-Portfolio-Tracking-and-Price-Alert-Application
+plugins: mock-3.17.0
+collecting ... collected 7 items
+
+tests/test_data_contract.py::test_required_fields PASSED                 [ 14%]
+tests/test_data_contract.py::test_positive_price PASSED                  [ 28%]
+tests/test_data_contract.py::test_currency PASSED                        [ 42%]
+tests/test_data_contract.py::test_asset_type PASSED                      [ 57%]
+tests/test_data_contract.py::test_asset_id PASSED                        [ 71%]
+tests/test_data_contract.py::test_timestamp PASSED                       [ 85%]
+tests/test_data_contract.py::test_fixture_source PASSED                  [100%]
+
+============================== 7 passed in 0.03s ===============================

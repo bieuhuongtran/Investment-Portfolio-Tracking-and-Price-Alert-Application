@@ -1,0 +1,10 @@
+===== PROJECT ENVIRONMENT =====
+2026-12-08T17:34:23+07:00
+Ubuntu 26.04.1 LTS
+x86_64
+git version 2.53.0
+Python 3.12.16
+pip 26.3 from /home/bieuhuong/miniforge3/envs/cloud-portfolio/lib/python3.12/site-packages/pip (python 3.12)
+v22.23.5
+10.9.9
+aws-cli/2.43.4 Python/3.14.10 Linux/7.0.0-42-generic exe/x86_64.ubuntu.26
