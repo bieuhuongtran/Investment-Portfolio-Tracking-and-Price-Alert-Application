@@ -1,0 +1,40 @@
+{
+    "total_files": 426,
+    "status_summary": {
+        "PASS": 408,
+        "KNOWN_GAP": 18,
+        "REVIEW": 0,
+        "FAIL": 0
+    },
+    "interval_summary": {
+        "1d": {
+            "PASS": 213
+        },
+        "1h": {
+            "PASS": 195,
+            "KNOWN_GAP": 18
+        }
+    },
+    "symbol_summary": {
+        "BTCUSDT": {
+            "PASS": 136,
+            "KNOWN_GAP": 6
+        },
+        "ETHUSDT": {
+            "PASS": 136,
+            "KNOWN_GAP": 6
+        },
+        "SOLUSDT": {
+            "PASS": 136,
+            "KNOWN_GAP": 6
+        }
+    },
+    "validation": {
+        "expected_files": 426,
+        "actual_files": 426,
+        "file_count_match": true,
+        "known_gap_count_match": true,
+        "remaining_review": 0,
+        "total_statuses_match": true
+    }
+}

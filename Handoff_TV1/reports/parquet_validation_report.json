@@ -1,0 +1,55 @@
+{
+    "total_quality_files": 426,
+    "total_conversion_files": 426,
+    "quality_statuses": {
+        "PASS": 408,
+        "KNOWN_GAP": 18
+    },
+    "checks": {
+        "quality_file_count": true,
+        "conversion_file_count": true,
+        "quality_no_duplicates": true,
+        "conversion_no_duplicates": true,
+        "all_conversions_pass": true,
+        "no_missing_conversion": true,
+        "no_missing_quality": true,
+        "all_parquet_exist": true,
+        "all_row_counts_match": true,
+        "all_columns_match": true,
+        "all_timestamps_match": true,
+        "all_dtypes_match": true,
+        "all_parquet_readable": true,
+        "all_source_zips_readable": true,
+        "known_gap_metadata_valid": true,
+        "quality_status_match": true,
+        "all_values_match_source_exact": true,
+        "timestamp_columns_normalised_to_ms": true,
+        "datetime_columns_match_ms_columns": true,
+        "datetime_year_month_match_partition": true,
+        "unchanged_files_byte_identical_to_v1_0": true,
+        "manifest_sha256_and_size_match": true
+    },
+    "issues": {
+        "missing_conversion": [],
+        "missing_quality": [],
+        "failed_conversion": [],
+        "missing_parquet": [],
+        "row_mismatches": [],
+        "column_mismatches": [],
+        "timestamp_mismatches": [],
+        "dtype_mismatches": [],
+        "read_errors": [],
+        "source_errors": [],
+        "gap_status_mismatches": [],
+        "quality_duplicates": [],
+        "conversion_duplicates": []
+    },
+    "final_result": "PASS",
+    "revalidated_after_timestamp_correction": {
+        "dataset_version": "1.1",
+        "files_corrected": 138,
+        "files_unchanged": 288,
+        "missing_candles_total": 42,
+        "close_time_anomalies_at_outages": 15
+    }
+}
