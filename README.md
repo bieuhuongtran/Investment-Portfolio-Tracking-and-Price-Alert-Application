@@ -85,19 +85,35 @@ flowchart TD
 
 ## Testing
 
-Run:
+On Windows, run from the repository root:
 
-    python -m pytest tests/test_data_contract.py -v
+    .venv\Scripts\python.exe -m pytest -q
+
+On Ubuntu, create a Python 3.12 virtual environment, install the pinned
+dependencies, then run:
+
+    python3 -m pip install -r requirements.lock.txt
+    python3 -m pytest -q
 
 ## Project Status
 
-Phase 0 - Project Foundation.
+TV1 financial calculations, performance metrics, risk metrics, portfolio
+optimization routines, and a DynamoDB transaction repository adapter are
+implemented with synthetic/unit test evidence. The DynamoDB adapter has not
+been tested against AWS.
 
-Application implementation and AWS deployment are pending.
+The TV1 HTTP API, portfolio CRUD/persistence integration, authentication
+design, concurrency-safe oversell prevention, and real TV2 market-data
+integration remain incomplete or blocked. Freshness limits must be supplied
+per asset; market-hours policy is not implemented. Full Ubuntu execution and
+AWS deployment have not been performed. Synthetic evidence is not live-market
+performance evidence.
 
 ## Future Development
 
-- Phase 1: Portfolio Tracking and Price Alerts
-- Phase 2: Portfolio Risk Analysis
-- Phase 3: Markowitz Portfolio Optimization
+- Complete TV1 API and end-to-end persistence integration.
+- Agree API request/response and authentication contracts.
+- Resolve atomic portfolio/transaction consistency for concurrent writes.
+- Verify the complete suite on Ubuntu.
+- Deploy only after explicit approval and cloud-readiness review.
 - Research: Price Volatility Forecasting

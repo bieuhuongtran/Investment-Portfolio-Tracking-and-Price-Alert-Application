@@ -1,0 +1,24 @@
+Command: coverage run --branch -m pytest -q
+Test exit code: 0
+Wall time seconds: 18.460
+........................................................................ [ 86%]
+...........                                                              [100%]
+83 passed in 13.72s
+Portfolio coverage report:
+Name                                Stmts   Miss Branch BrPart  Cover   Missing
+-------------------------------------------------------------------------------
+backend\portfolio\__init__.py           0      0      0      0   100%
+backend\portfolio\exceptions.py        10      0      0      0   100%
+backend\portfolio\holdings.py          26      0      6      0   100%
+backend\portfolio\market_data.py       12      1      2      0    93%   35
+backend\portfolio\models.py            29      0      0      0   100%
+backend\portfolio\optimization.py     220     37     88     32    78%   61-62, 110, 118, 125, 128, 130, 132, 134, 136, 143, 149, 153-154, 157, 159, 161, 167, 183, 205, 207, 210, 214, 238-245, 274, 277, 290, 331, 409, 429, 449, 463, 467, 500, 508, 581
+backend\portfolio\performance.py      171     32     78     32    74%   20, 42, 50, 52, 62, 65, 67, 72, 74, 85, 90, 93, 95, 97, 113, 150, 158, 161, 195, 198, 203, 210, 223, 227, 238, 240, 242, 246, 248, 259, 262, 264
+backend\portfolio\pnl.py               37      0      8      0   100%
+backend\portfolio\repository.py        64      2     16      4    92%   51, 63->68, 105, 125->123
+backend\portfolio\risk.py             124     10     34     11    87%   26, 37, 39, 123, 157, 160->164, 162, 197, 225, 229, 243
+backend\portfolio\service.py           72     11     26      5    80%   33-44, 57, 97, 99, 109, 119
+backend\portfolio\transactions.py      72     12     48      6    80%   15-22, 31, 33, 35, 37, 42
+backend\portfolio\valuation.py         31      0     10      0   100%
+-------------------------------------------------------------------------------
+TOTAL                                 868    105    316     90    83%

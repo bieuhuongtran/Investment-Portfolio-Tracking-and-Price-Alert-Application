@@ -1,0 +1,72 @@
+Phase 1 local audit evidence
+============================
+
+Environment
+-----------
+Branch: feature/portfolio
+Python: 3.12.10 (.venv\Scripts\python.exe)
+pytest: 9.2.0
+Platform: Windows
+
+Dependency validation
+---------------------
+Command: .venv\Scripts\python.exe -m pip install -r requirements.txt
+Result: exit 0; all declared packages already satisfied
+Measured wall time: 7.294 seconds
+
+Command: .venv\Scripts\python.exe -m pip check
+Result: No broken requirements found; exit 0
+Measured wall time: 1.740 seconds
+
+Automated tests
+---------------
+Command: .venv\Scripts\python.exe -m pytest -q
+Result: 36 passed in 0.62s; 0 failed; 0 skipped
+Measured wall time: 3.604 seconds
+
+Command: .venv\Scripts\python.exe -m pytest -q tests\portfolio\test_portfolio_phase1.py
+Result: 29 passed in 0.52s; 0 failed; 0 skipped
+Measured wall time: 3.736 seconds
+
+Financial smoke fixture
+-----------------------
+Executed the PortfolioService against an in-memory repository using:
+BUY 2 @ 100, fee 2; BUY 1 @ 130, fee 1; SELL 1 @ 150, fee 1;
+latest price 160. All values in USD.
+
+REMAINING_QUANTITY 2
+REMAINING_COST_BASIS 222
+AVERAGE_COST 111
+REALIZED_PNL 38
+MARKET_VALUE 320
+UNREALIZED_PNL 98
+TOTAL_PNL 136
+DECIMAL_CONTEXT_PRECISION 28
+UNREALIZED_PNL_PERCENT 44.14414414414414414414414414
+Result: PASS; exit 0
+Measured wall time: 0.938 seconds
+
+Additional verification
+-----------------------
+Command: .venv\Scripts\python.exe -m compileall -q backend tests
+Result: exit 0
+Measured wall time: 0.649 seconds
+
+Repeating weighted-average cost regression:
+5 / 3 = 1.666666666666666666666666667 at Decimal precision 28; PASS.
+
+Virtual environment ignore:
+git check-ignore reports .gitignore:5:.venv/ for .venv and its Python
+executable; PASS.
+
+Whitespace:
+git diff --check exit 0. All 17 untracked files were separately checked
+with git diff --no-index --check; PASS.
+Measured wall time for combined final checks: 8.867 seconds.
+
+Scope
+-----
+The lock file was not installed because it includes a local Linux/Conda file
+URL. The portable requirements.txt install succeeded in the Windows venv.
+No live market API, API/persistence integration, AWS deployment, TV2, Phase 2,
+or Phase 3 work was run.

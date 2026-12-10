@@ -1,0 +1,6 @@
+Command: C:\Users\Dell\Investment-Portfolio-Tracking-and-Price-Alert-Application\.venv\Scripts\python.exe -m pytest -q
+Exit code: 0
+Wall time seconds: 13.369
+........................................................................ [ 86%]
+...........                                                              [100%]
+83 passed in 10.75s

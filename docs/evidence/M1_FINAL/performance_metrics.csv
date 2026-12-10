@@ -1,0 +1,6 @@
+metric,value,asset_id,interval,periods_per_year
+cumulative_return,0.265175109997845,stock:AAA,daily,252
+annualized_return,138.68939196405043,stock:AAA,daily,252
+annualized_volatility,0.33844564489066004,stock:AAA,daily,252
+sharpe_ratio,14.833095566177912,stock:AAA,daily,252
+maximum_drawdown,-0.020000000000000018,stock:AAA,daily,252

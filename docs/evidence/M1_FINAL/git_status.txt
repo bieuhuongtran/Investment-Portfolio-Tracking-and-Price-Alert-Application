@@ -1,0 +1,36 @@
+branch: feature/portfolio
+head: 0fd6dd1c1c2cae47e04ed2ec7fe4e4a76c7d962f
+## feature/portfolio...origin/feature/portfolio
+ M .gitignore
+ M README.md
+ M requirements.lock.txt
+ M requirements.txt
+?? backend/portfolio/cost_basis.py
+?? backend/portfolio/exceptions.py
+?? backend/portfolio/holdings.py
+?? backend/portfolio/market_data.py
+?? backend/portfolio/models.py
+?? backend/portfolio/optimization.py
+?? backend/portfolio/performance.py
+?? backend/portfolio/pnl.py
+?? backend/portfolio/repository.py
+?? backend/portfolio/risk.py
+?? backend/portfolio/service.py
+?? backend/portfolio/transactions.py
+?? backend/portfolio/valuation.py
+?? docs/HANDOVER_TV1.md
+?? docs/evidence/M1_01_PHASE1_TEST_RESULTS.txt
+?? docs/evidence/M1_FINAL/
+?? docs/reports/M1_00_REPOSITORY_AUDIT.md
+?? docs/reports/M1_01_FINANCIAL_VALIDATION.md
+?? docs/reports/M1_01_PORTFOLIO_ACCEPTANCE.md
+?? docs/reports/M1_02_PHASE1_TECHNICAL_AUDIT.md
+?? docs/reports/M1_03_FINAL_ACCEPTANCE.md
+?? docs/worklogs/M1_01_WORKLOG.md
+?? scripts/generate_m1_final_evidence.py
+?? tests/portfolio/test_dynamodb_repository.py
+?? tests/portfolio/test_market_data_adapter.py
+?? tests/portfolio/test_optimization.py
+?? tests/portfolio/test_performance.py
+?? tests/portfolio/test_portfolio_phase1.py
+?? tests/portfolio/test_risk.py

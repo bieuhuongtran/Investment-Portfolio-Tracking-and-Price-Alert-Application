@@ -1,0 +1,10 @@
+metric,value,currency
+initial_cost,333,USD
+average_cost,111,USD
+remaining_quantity,2,USD
+remaining_cost_basis,222,USD
+realized_pnl,38,USD
+market_value,320,USD
+unrealized_pnl,98,USD
+total_pnl,136,USD
+unrealized_pnl_percent,44.14414414414414414414414414,USD

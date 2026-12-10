@@ -1,0 +1,4 @@
+strategy,currency,total_return,annualized_return,annualized_volatility,sharpe_ratio,maximum_drawdown,turnover,transaction_cost_bps,solver_execution_time_seconds,weights,train_observations,test_observations,interval
+equal_weight,USD,0.05302951250000021,24.927115950946444,0.288693176226942,11.38820334303786,-0.012499999999999956,0.0,10,0.0,"{""crypto:BTC"": 0.5, ""stock:AAA"": 0.5}",8,4,daily
+minimum_variance,USD,0.034781840255000196,7.61934585279468,0.16335549141366523,13.18218062940328,-0.0050000000000000044,0.5,10,0.0032149000326171517,"{""crypto:BTC"": 1.0, ""stock:AAA"": 0.0}",8,4,daily
+maximum_sharpe,USD,0.03478184025500086,7.61934585279503,0.16335549141367103,13.182180629403131,-0.0050000000000004485,0.4999999999999758,10,0.001588699989952147,"{""crypto:BTC"": 0.9999999999999758, ""stock:AAA"": 2.4202861936828413e-14}",8,4,daily

@@ -3,4 +3,9 @@ requests
 python-dotenv
 pytest
 pytest-mock
+coverage
 pydantic
+numpy
+pandas
+scipy
+matplotlib

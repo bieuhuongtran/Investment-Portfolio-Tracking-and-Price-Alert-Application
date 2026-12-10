@@ -1,0 +1,11 @@
+metric,value,currency
+historical_var_fraction,0.014500000000000006,USD
+historical_var_percent,1.4500000000000006,USD
+historical_var_amount,145.0000,USD
+historical_expected_shortfall_fraction,0.020000000000000018,USD
+historical_expected_shortfall_amount,200.00,USD
+parametric_var_fraction,0.0150683971566178,USD
+parametric_var_percent,1.5068397156617799,USD
+parametric_var_amount,150.6839715661780000,USD
+parametric_expected_shortfall_fraction,0.023977184819647578,USD
+parametric_expected_shortfall_amount,239.7718481964760000,USD

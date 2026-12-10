@@ -1,0 +1,20 @@
+Dataset provenance: deterministic synthetic data; no live market source.
+Synthetic input SHA-256: ce99255813f972d14dc419807e66c412dc13ae88ef367bf717901d9920e77db9
+OS: Windows-10-10.0.19045-SP0
+Python: 3.12.10
+NumPy: 2.5.5
+Pandas: 3.1.2
+SciPy: 1.18.1
+Coverage: 7.18.0
+Git branch: feature/portfolio
+Git HEAD: 0fd6dd1c1c2cae47e04ed2ec7fe4e4a76c7d962f
+Train/test split: chronological 8/4 daily return observations.
+Performance: periods_per_year=252; annual risk-free rate=0.02; lookback=5.
+Risk: confidence=0.95, horizon=1; parametric model assumes normal losses.
+Risk backtest: rolling historical VaR, confidence=0.90, lookback=5.
+Optimization: long-only; sum(weights)=1; transaction cost=10 bps.
+Monte Carlo/random seed: not used; all inputs and solver setup are deterministic.
+Phase 1 financial smoke: {"average_cost": "111", "currency": "USD", "initial_cost": "333", "market_value": "320", "realized_pnl": "38", "remaining_cost_basis": "222", "remaining_quantity": "2", "total_pnl": "136", "unrealized_pnl": "98", "unrealized_pnl_percent": "44.14414414414414414414414414"}
+Test output: docs/evidence/M1_FINAL/test_results.txt
+Pytest summary: 83 passed in 10.75s
+Coverage summary: TOTAL                                 868    105    316     90    83%
