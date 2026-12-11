@@ -6,7 +6,6 @@ from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.optimize import linprog, minimize
@@ -579,8 +578,13 @@ def save_efficient_frontier_plot(
 ) -> None:
     if len(frontier) < 2:
         raise OptimizationError("at least two frontier points are required")
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
     output = Path(output_path)
-    figure, axes = plt.subplots()
+    figure = Figure()
+    FigureCanvasAgg(figure)
+    axes = figure.subplots()
     try:
         axes.plot(
             [result.annualized_volatility for result in frontier],
@@ -594,4 +598,4 @@ def save_efficient_frontier_plot(
         figure.tight_layout()
         figure.savefig(output, dpi=160)
     finally:
-        plt.close(figure)
+        figure.clear()

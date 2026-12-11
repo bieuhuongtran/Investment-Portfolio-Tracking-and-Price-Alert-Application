@@ -35,3 +35,5 @@ class PortfolioSnapshot:
     portfolio_id: str
     timestamp: datetime
     holdings: tuple[Holding, ...]
+    total_value: Decimal
+    currency: str

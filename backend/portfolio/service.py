@@ -2,17 +2,63 @@ from datetime import datetime, timedelta
 
 from .holdings import calculate_holdings
 from .market_data import MarketDataProvider
-from .models import Holding, Transaction
+from .models import Holding, PortfolioSnapshot, Transaction
 from .pnl import realized_pnl_by_transaction
 from .repository import TransactionRepository
+from .snapshots import (
+    InMemorySnapshotRepository,
+    SnapshotRepository,
+    create_portfolio_snapshot,
+    snapshot_performance,
+)
 from .transactions import decimal_from, validate_transaction
 from .exceptions import MarketPriceError, ValidationError
 from .valuation import value_portfolio
 
 
 class PortfolioService:
-    def __init__(self, repository: TransactionRepository) -> None:
+    def __init__(
+        self,
+        repository: TransactionRepository,
+        snapshot_repository: SnapshotRepository | None = None,
+    ) -> None:
         self.repository = repository
+        self.snapshot_repository = snapshot_repository or InMemorySnapshotRepository()
+
+    def create_snapshot(
+        self,
+        portfolio_id: str,
+        latest_prices: dict[str, object],
+        *,
+        timestamp: datetime,
+        currencies: dict[str, str] | None = None,
+        portfolio_currency: str = "USD",
+    ) -> PortfolioSnapshot:
+        snapshot = create_portfolio_snapshot(
+            portfolio_id,
+            self.get_holdings(portfolio_id),
+            latest_prices,
+            timestamp=timestamp,
+            currencies=currencies,
+            portfolio_currency=portfolio_currency,
+        )
+        return self.snapshot_repository.add(snapshot)
+
+    def get_snapshots(self, portfolio_id: str) -> list[PortfolioSnapshot]:
+        return self.snapshot_repository.list(portfolio_id)
+
+    def get_snapshot_performance(
+        self,
+        portfolio_id: str,
+        *,
+        periods_per_year: int = 252,
+        risk_free_rate: float = 0.0,
+    ) -> dict[str, object]:
+        return snapshot_performance(
+            self.get_snapshots(portfolio_id),
+            periods_per_year=periods_per_year,
+            risk_free_rate=risk_free_rate,
+        )
 
     def create_transaction(self, transaction: Transaction) -> Transaction:
         validate_transaction(transaction)
