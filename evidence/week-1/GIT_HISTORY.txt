@@ -1,25 +1,36 @@
-Git history snapshot generated: 2026-12-11T17:14:45.557046+07:00
-Captured after the portfolio-account implementation commit and before the final evidence delivery commit. A Git commit cannot contain its own final object hash; the evidence delivery commit is verifiable in the remote branch log.
+Git history snapshot generated: 2026-12-11T17:38:25.291310+07:00
+Snapshot includes the API implementation commit 48183c611774a5963b32238e4c2caea5be856687 and was generated before a documentation-only evidence refresh commit. As with any snapshot file, that later commit cannot include its own final hash.
 
 Remotes:
 origin	https://github.com/bieuhuongtran/Investment-Portfolio-Tracking-and-Price-Alert-Application.git (fetch)
 origin	https://github.com/bieuhuongtran/Investment-Portfolio-Tracking-and-Price-Alert-Application.git (push)
 
-Branches:
-* feature/portfolio                   7060536 [origin/feature/portfolio: ahead 1] feat(portfolio): add atomic portfolio account repository
+Local/remote branches:
+* feature/portfolio                   48183c6 [origin/feature/portfolio] feat(portfolio): add authenticated API handlers
   main                                d5c6982 [origin/main] Merge branch 'main' of https://github.com/bieuhuongtran/Investment-Portfolio-Tracking-and-Price-Alert-Application
   remotes/origin/HEAD                 -> origin/main
   remotes/origin/develop              0fd6dd1 chore: establish project foundation and shared contracts
   remotes/origin/feature/market-alert 0fd6dd1 chore: establish project foundation and shared contracts
-  remotes/origin/feature/portfolio    0d94b0a docs: publish week 1 audit evidence
+  remotes/origin/feature/portfolio    48183c6 feat(portfolio): add authenticated API handlers
   remotes/origin/main                 d5c6982 Merge branch 'main' of https://github.com/bieuhuongtran/Investment-Portfolio-Tracking-and-Price-Alert-Application
 
+Current worktree:
+## feature/portfolio...origin/feature/portfolio
 
-Reachable branch/remote commit history (full hash, author, ISO timestamp, subject):
+Recent commits with full hash, author and ISO timestamp:
+48183c611774a5963b32238e4c2caea5be856687	bieuhuongtran	2026-12-11T17:36:58+07:00	feat(portfolio): add authenticated API handlers
+9aeecb5dc7136f37f8e8c5b00719b6283b567560	bieuhuongtran	2026-12-11T17:17:58+07:00	docs: update week 1 account audit evidence
 706053609c9162c931e0088b39c9d4096a6f6e2d	bieuhuongtran	2026-12-11T17:12:19+07:00	feat(portfolio): add atomic portfolio account repository
 0d94b0a7dc874b44cce996c3bd9c114e29c7d60e	bieuhuongtran	2026-12-11T16:58:56+07:00	docs: publish week 1 audit evidence
 3a3682b805dde4730f3debb5cb43fa7d90244e91	bieuhuongtran	2026-12-11T16:56:19+07:00	feat(portfolio): add portfolio snapshot history
+88128634706088f6f4ea8fff968e1b047ff841ae	bieuhuongtran	2026-12-11T16:34:14+07:00	On feature/portfolio: preserve pre-audit working tree before syncing remote
+e732d2cb058d9dc94d7b0b67bf509f1a21dcb6dd	bieuhuongtran	2026-12-11T16:34:14+07:00	index on feature/portfolio: 0fd6dd1 chore: establish project foundation and shared contracts
+3f903f15fc640cec160e7c72dbddb75416bfca99	bieuhuongtran	2026-12-11T16:34:14+07:00	untracked files on feature/portfolio: 0fd6dd1 chore: establish project foundation and shared contracts
 b332d679afcc2b28e7aabe76cf7c90e1e0ce921a	Bieu Huong	2026-12-10T18:51:18+07:00	feat(portfolio): preserve TV1 implementation and technical handover
 d5c698285823229348bb8a74be73a442669e8e85	Do Coding	2026-12-09T07:46:49+07:00	Merge branch 'main' of https://github.com/bieuhuongtran/Investment-Portfolio-Tracking-and-Price-Alert-Application
 a8de9c72ed0be08e90c238068a3d7b22f5ec4035	Do Coding	2026-12-09T07:38:38+07:00	Hand off dataset
 0fd6dd1c1c2cae47e04ed2ec7fe4e4a76c7d962f	Bieu Huong	2026-12-08T17:36:57+07:00	chore: establish project foundation and shared contracts
+
+
+Stash inventory:
+stash@{0}: On feature/portfolio: preserve pre-audit working tree before syncing remote
