@@ -381,3 +381,31 @@ FX, market-hours, or concurrency semantics; resolve their listed blockers
 with the team. Do not put credentials in the repository. Treat synthetic
 analytics evidence as synthetic and do not claim AWS, TV2, or Ubuntu
 validation until those checks are actually run.
+
+## Week 1 Follow-up Audit — 2026-12-11
+
+The remote `feature/portfolio` branch advanced to
+`b332d679afcc2b28e7aabe76cf7c90e1e0ce921a` on 2026-12-10. The local branch
+was fetched and fast-forwarded without resetting history. The pre-existing
+local uncommitted tree was preserved in Git stash
+`preserve pre-audit working tree before syncing remote` and was not applied
+over the newer implementation.
+
+The follow-up audit installed the pinned `requirements.lock.txt` into the
+ignored `.venv`. It fixed headless efficient-frontier plotting by attaching a
+Matplotlib Agg canvas and added `backend/portfolio/snapshots.py` with snapshot
+creation, in-memory/DynamoDB snapshot repositories, ordered reads, and
+snapshot-derived performance metrics. Four regression tests cover this new
+behavior. The verified full suite is now 87 passed, 0 failed; `compileall`
+and `pip check` pass. Captured output is under `evidence/week-1/`.
+
+The implementation change is recorded in commit
+`3a3682b805dde4730f3debb5cb43fa7d90244e91` at 2026-12-11 16:56:19 +07:00.
+
+This follow-up does not claim portfolio CRUD, HTTP API handlers, API
+authorization, atomic DynamoDB portfolio-plus-ledger writes, concurrency-safe
+AWS oversell prevention, live TV2 integration, AWS deployment, or Ubuntu
+verification. The full traceability and current blockers are in
+`evidence/week-1/REQUIREMENTS_TRACEABILITY.md`,
+`evidence/week-1/TECHNICAL_AUDIT.md`, and
+`evidence/week-1/KNOWN_LIMITATIONS.md`.

@@ -1,0 +1,21 @@
+﻿# Environment Verification — 2026-12-11 (Asia/Bangkok)
+
+Command: .venv\\Scripts\\python.exe --version
+Result: Python 3.12.10 (Windows, win32)
+
+Command: .venv\\Scripts\\python.exe -m pip --version
+Result: pip 26.3.1
+
+Command: .venv\\Scripts\\python.exe -m pip install -r requirements.lock.txt
+Result: successful; installed the pinned scientific stack including NumPy, Pandas, SciPy, Matplotlib, and Coverage. The first sandboxed attempt could not reach PyPI; the authorized retry completed successfully.
+
+Command: .venv\\Scripts\\python.exe -m pip check
+Result: No broken requirements found.
+
+Command: .venv\\Scripts\\python.exe -m pytest -q
+Result: 87 passed, 0 failed. Full verbose captured output: docs/evidence/TV1_REGRESSION.txt.
+
+Command: .venv\\Scripts\\python.exe -m compileall -q backend tests scripts
+Result: exit code 0. Captured result: evidence/week-1/COMPILE_RESULTS.txt.
+
+The local `.venv` is ignored and is not committed. No AWS credentials were used; no AWS deployment or integration test was performed.
