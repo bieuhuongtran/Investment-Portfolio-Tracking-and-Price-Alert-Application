@@ -63,20 +63,24 @@ evidence/week-1/      Week 1 report and verification artifacts
 
 ## Week 1 Implementation Status
 
-TV1 has implemented validated BUY/SELL transaction records, an in-memory and
-DynamoDB transaction ledger, weighted average cost, realized and unrealized
-P&L, valuation, price freshness checks, performance and risk analytics,
-long-only Markowitz optimization, and portfolio snapshots with history-based
-performance metrics. Financial calculations use `Decimal`; statistical
-analytics use deterministic synthetic fixtures in tests and evidence.
+TV1 has implemented portfolio CRUD at the service/repository layer, validated
+BUY/SELL transactions, an in-memory account ledger, and a DynamoDB account
+repository that atomically writes the portfolio aggregate and transaction row
+with a version guard. Weighted average cost, realized and unrealized P&L,
+valuation, price freshness checks, performance and risk analytics, long-only
+Markowitz optimization, and portfolio snapshots with history-based metrics
+are also implemented. Financial calculations use `Decimal`; statistical
+analytics use synthetic test fixtures.
 
-The DynamoDB adapter currently writes ledger rows with duplicate-ID
-conditions. It does not atomically update a portfolio aggregate with each
-ledger row, so concurrent oversell and lost-update protection is incomplete.
-Portfolio CRUD and HTTP handlers are not implemented. The API contract does
-not yet define payload or authorization schemas. Snapshot valuation covers
-held assets only; cash flows are not modeled. No live AWS or TV2 integration
-has been run.
+The versioned DynamoDB account schema is implemented and mock-tested, but its
+additional `name`, `currency`, `cash_balance`, `holdings`, and `version`
+attributes need deployment/migration agreement before use with a real table.
+The older transaction-only adapter remains available for ledger reads and
+does not provide aggregate atomicity; production trade writes must use
+`DynamoDBPortfolioAccountRepository`. HTTP handlers and API authorization are
+not implemented because request/error/auth schemas are not agreed. Snapshot
+valuation covers held assets only; cash flows are not modeled. No live AWS or
+TV2 integration has been run.
 
 ## AWS Constraints
 
@@ -116,7 +120,7 @@ Run the full test suite and Python compilation checks from the repository root.
 .\.venv\Scripts\python.exe -m compileall -q backend tests scripts
 ```
 
-The current Windows run completed **87 tests passed, 0 failed**, and
+The current Windows run completed **93 tests passed, 0 failed**, and
 `compileall` and `pip check` passed. Re-run the commands to reproduce; saved
 outputs are in `evidence/week-1/`. The tests use local fakes and synthetic
 data. They do not represent AWS integration or empirical market performance.
@@ -134,10 +138,9 @@ data. They do not represent AWS integration or empirical market performance.
 
 ## Limitations and Week 2
 
-- Agree API schemas and authorization before implementing portfolio CRUD and
-  HTTP handlers.
-- Add an aggregate portfolio record and an atomic transaction/version guard;
-  verify behavior with DynamoDB Local or an approved AWS test table.
+- Agree API schemas and authorization before implementing HTTP handlers.
+- Agree/migrate the TV1 aggregate attributes and verify atomic behavior with
+  DynamoDB Local or an approved AWS test table.
 - Agree snapshot cadence, cash-flow treatment, and market-price freshness
   with TV2, then connect the LatestPrices adapter.
 - Run the pinned environment on Ubuntu and add integration/CI coverage.

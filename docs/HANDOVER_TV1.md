@@ -34,10 +34,13 @@ resources have been deployed.
 
 Current source is a Python package under `backend/portfolio/`:
 
-- `models.py`, `transactions.py`, `holdings.py`, `cost_basis.py`: transaction
-  and holding models, validation, ordering and weighted-average cost basis.
+- `models.py`, `transactions.py`, `holdings.py`, `cost_basis.py`, `accounts.py`:
+  transaction/portfolio models, validation, weighted-average cost, CRUD, and
+  the version-guarded portfolio-plus-ledger transaction repository.
 - `pnl.py`, `valuation.py`, `service.py`: realized/unrealized PnL, valuation
-  and service-level calculations.
+  and service-level calculations, including portfolio CRUD and snapshot APIs.
+- `snapshots.py`: in-memory and DynamoDB snapshot persistence and
+  snapshot-derived performance metrics.
 - `market_data.py`: latest-price provider protocol and in-memory provider
   used by tests.
 - `repository.py`: transaction repository protocol, in-memory repository and
@@ -65,6 +68,12 @@ API-to-DynamoDB integration exists.
   are rejected.
 - Performance, historical/parametric risk, optimization and synthetic
   evidence generation.
+- Portfolio CRUD and a portfolio aggregate with cash, holdings, and version.
+- DynamoDB `TransactWriteItems` for aggregate/ledger updates with version and
+  transaction-ID conditions. This path is mock-tested; use
+  `DynamoDBPortfolioAccountRepository` for trade writes.
+- Portfolio snapshot creation/history and derived metrics through
+  `InMemorySnapshotRepository` or `DynamoDBSnapshotRepository`.
 - In-memory persistence and a DynamoDB **transaction** adapter with Decimal
   mapping, UTC timestamp serialization, pagination, strongly consistent
   queries and conditional duplicate protection.
@@ -75,10 +84,13 @@ API-to-DynamoDB integration exists.
    framework conventions, request/response payload schemas and
    authentication/authorization are not agreed. No handlers or invented
    auth design have been added.
-2. **Concurrent oversell risk.** The DynamoDB adapter's balance/oversell
-   validation and transaction write are not one atomic operation. Concurrent
-   sells can race. The current Data Contract does not define an aggregate or
-   version item for safe conditional updates.
+2. **DynamoDB schema and live concurrency validation.** The account repository
+   adds `name`, `currency`, `cash_balance`, `holdings`, and `version` attributes
+   to the TV1-owned `Portfolios` item. These fields need migration/deployment
+   agreement and have only fake-client tests; do not claim live AWS concurrency
+   protection until tested against DynamoDB Local or an approved AWS table.
+   The older `DynamoDBTransactionRepository` remains a ledger-only path and is
+   not safe for portfolio trade writes.
 3. **Real TV2 data is not verified.** Market-data tests use an in-memory
    provider. No live/latest-price or historical TV2 integration test ran.
 4. **AWS is not deployed or live-tested.** No AWS resources were created or
@@ -150,7 +162,7 @@ transaction-cost assumption at the test boundary.
 
 ## Verification Results
 
-Latest explicit test run for this handover:
+Earlier baseline evidence from 2026-12-10, before snapshot/account follow-up:
 
 ```text
 Command: .venv\Scripts\python.exe -m pytest -q
@@ -219,10 +231,11 @@ schemas or an authentication mechanism. TV1 API Integration is therefore
 **BLOCKED** pending agreement on framework, payload schema and
 authentication/authorization. No HTTP API behavior is claimed complete.
 
-Cloud readiness is **PARTIAL**: an isolated DynamoDB transaction repository
-adapter exists and is mock-tested, but there is no portfolio/snapshot CRUD
-integration, Lambda handler, IAM policy, deployment template or live-table
-test. No AWS deployment occurred.
+Cloud readiness is **PARTIAL**: DynamoDB account, ledger, and snapshot
+repositories are mock-tested; no HTTP handlers, Lambda wiring, IAM policy,
+deployment template, schema migration, or live-table test exists. No AWS
+deployment occurred. The latest follow-up verification is 93 tests passing;
+see `evidence/week-1/PYTEST_RESULTS.txt` for that current result.
 
 ## Dependencies
 
@@ -396,16 +409,21 @@ ignored `.venv`. It fixed headless efficient-frontier plotting by attaching a
 Matplotlib Agg canvas and added `backend/portfolio/snapshots.py` with snapshot
 creation, in-memory/DynamoDB snapshot repositories, ordered reads, and
 snapshot-derived performance metrics. Four regression tests cover this new
-behavior. The verified full suite is now 87 passed, 0 failed; `compileall`
+behavior. The verified full suite is now 93 passed, 0 failed; `compileall`
 and `pip check` pass. Captured output is under `evidence/week-1/`.
 
 The implementation change is recorded in commit
 `3a3682b805dde4730f3debb5cb43fa7d90244e91` at 2026-12-11 16:56:19 +07:00.
 
-This follow-up does not claim portfolio CRUD, HTTP API handlers, API
-authorization, atomic DynamoDB portfolio-plus-ledger writes, concurrency-safe
-AWS oversell prevention, live TV2 integration, AWS deployment, or Ubuntu
-verification. The full traceability and current blockers are in
+Portfolio CRUD and the atomic account/ledger repository are recorded in
+`706053609c9162c931e0088b39c9d4096a6f6e2d` at 2026-12-11 17:12:19 +07:00.
+
+This follow-up adds portfolio CRUD at the service/repository layer and an
+atomic, version-guarded DynamoDB portfolio-plus-ledger repository. This path
+has only fake-client verification and its portfolio aggregate attributes
+require agreement/migration before AWS use. It does not claim HTTP API
+handlers, API authorization, live AWS concurrency, live TV2 integration, AWS
+deployment, or Ubuntu verification. The full traceability and current blockers are in
 `evidence/week-1/REQUIREMENTS_TRACEABILITY.md`,
 `evidence/week-1/TECHNICAL_AUDIT.md`, and
 `evidence/week-1/KNOWN_LIMITATIONS.md`.

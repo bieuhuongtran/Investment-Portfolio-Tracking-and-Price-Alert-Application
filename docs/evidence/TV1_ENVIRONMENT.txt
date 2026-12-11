@@ -12,8 +12,8 @@ Result: successful; installed the pinned scientific stack including NumPy, Panda
 Command: .venv\\Scripts\\python.exe -m pip check
 Result: No broken requirements found.
 
-Command: .venv\\Scripts\\python.exe -m pytest -q
-Result: 87 passed, 0 failed. Full verbose captured output: docs/evidence/TV1_REGRESSION.txt.
+Command: .venv\\Scripts\\python.exe -m pytest -v
+Result: 93 passed, 0 failed in 4.64s (pytest reported time; captured wall time 6.27s). Full verbose output: docs/evidence/TV1_REGRESSION.txt.
 
 Command: .venv\\Scripts\\python.exe -m compileall -q backend tests scripts
 Result: exit code 0. Captured result: evidence/week-1/COMPILE_RESULTS.txt.

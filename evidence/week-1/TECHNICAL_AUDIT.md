@@ -11,6 +11,8 @@ was present in fetched refs. No files under `backend/market_data/` or
 
 The follow-up implementation was committed as
 `3a3682b805dde4730f3debb5cb43fa7d90244e91` at 2026-12-11 16:56:19 +07:00.
+Portfolio CRUD and the atomic DynamoDB account repository were then committed
+as `706053609c9162c931e0088b39c9d4096a6f6e2d` at 2026-12-11 17:12:19 +07:00.
 
 The pre-audit local working changes were preserved in Git stash
 `preserve pre-audit working tree before syncing remote` before fast-forwarding.
@@ -25,11 +27,20 @@ holdings. Analytics use Pandas/NumPy/SciPy and float statistical series; they
 are isolated from Decimal accounting. DynamoDB is behind repository adapters.
 There is no deployed application/API wiring or infrastructure-as-code.
 
-The transaction repository conditionally writes a transaction ID and
-strongly-consistently paginates reads. It does not update an aggregate holding
-or version item in the same transaction. Thus duplicate protection exists,
-but lost updates and concurrent oversells on DynamoDB are not prevented by
-this adapter. The corresponding concurrency claim must remain open.
+Portfolio CRUD is now available at the service/repository layer. The new
+`DynamoDBPortfolioAccountRepository` maintains a portfolio aggregate and uses
+`TransactWriteItems` to update it with the immutable transaction row. An
+optimistic `version` condition protects concurrent writes, and a transaction
+ID condition prevents duplicate ledger rows. A stale version is surfaced as
+`ConcurrentPortfolioUpdate` for retry with the same transaction ID. The older
+`DynamoDBTransactionRepository` still offers transaction-only conditional
+writes; production trade writes must use the account repository.
+
+The account path introduces TV1 attributes `name`, `currency`, `cash_balance`,
+`holdings`, and `version` on the `Portfolios` item. The partition key remains
+the shared contract's `portfolio_id`, but attribute migration/use against a
+real table needs agreement and has not been run. Atomic behavior is verified
+by fake-client request tests, not AWS concurrency tests.
 
 Snapshot support was added in this audit. `PortfolioService` captures current
 ledger-derived holdings, requires a complete price map and UTC timestamp,
@@ -63,7 +74,8 @@ canvas, and the existing chart test passes in the headless environment.
 
 - Python: 3.12.10; pytest: 9.2.0; pinned lock install completed.
 - `pip check`: no broken requirements.
-- Pytest: **87 passed, 0 failed**, including four snapshot regression tests.
+- Pytest: **93 passed, 0 failed**, including four snapshot and six portfolio
+  account/concurrency regression tests.
 - `compileall -q backend tests scripts`: exit code 0.
 - DynamoDB tests use fakes; no AWS test or deployment was performed.
 - Full raw output and local timestamps: `PYTEST_RESULTS.txt` and
@@ -71,14 +83,14 @@ canvas, and the existing chart test passes in the headless environment.
 
 ## Security review
 
-A value-redacted pattern scan covered textual tracked content across 8
-reachable local Git commits and the current working tree for AWS access/secret
-assignments, GitHub token formats, and credential assignments. It found zero
-matches. Tracked credential filename candidates contain only `.env.example`,
-with empty credential placeholders. `.env`, `.aws`, `.venv`, caches, and
-temporary files are ignored. This pattern scan is useful evidence but cannot
-prove the absence of every secret format. No credential was exposed in this
-report.
+At scan time, a value-redacted pattern scan covered textual tracked content
+across 10 reachable local Git commits and 87 working-tree text files for AWS
+access/secret assignments, GitHub token formats, and credential assignments.
+It found zero matches and no trailing whitespace. Tracked credential filename
+candidates contain only `.env.example`, with empty credential placeholders.
+`.env`, `.aws`, `.venv`, caches, and temporary files are ignored. This pattern
+scan is useful evidence but cannot prove the absence of every secret format.
+No credential was exposed in this report.
 
 ## Findings
 
@@ -88,8 +100,9 @@ report.
    canvas change fixed the root cause.
 3. Snapshot behavior was absent; snapshot capture, persistence adapters,
    history metrics, and four regression tests were added.
-4. Portfolio CRUD, HTTP handlers, API auth/schema, atomic portfolio/ledger
-   writes and live cloud integration remain incomplete and are not claimed.
+4. Portfolio CRUD and a version-guarded DynamoDB aggregate/ledger transaction
+   path were added with six regression tests. API handlers/auth/schema, schema
+   migration agreement, and live cloud integration remain incomplete.
 
 ## R3 evidence limits
 
