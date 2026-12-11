@@ -50,10 +50,13 @@ Current source is a Python package under `backend/portfolio/`:
 - `optimization.py`: long-only Markowitz methods, efficient frontier and
   out-of-sample evaluation.
 - `exceptions.py`: portfolio domain exceptions.
+- `api.py`: local API Gateway proxy handler for TV1 portfolio routes, including
+  authorizer-context ownership checks, validation, JSON encoding and HTTP error
+  mapping. Deployment wiring is not included.
 
 The `backend/market_data/` and `backend/alerts/` packages are currently
-placeholders. No TV1 HTTP handlers, deployed Lambda entrypoint, or end-to-end
-API-to-DynamoDB integration exists.
+placeholders. No deployed Lambda entrypoint or end-to-end API-to-DynamoDB
+integration exists.
 
 ## Implemented and Outstanding
 
@@ -80,10 +83,11 @@ API-to-DynamoDB integration exists.
 
 ### Incomplete or blocked
 
-1. **API Contract is BLOCKED.** The contract lists endpoint paths, but
-   framework conventions, request/response payload schemas and
-   authentication/authorization are not agreed. No handlers or invented
-   auth design have been added.
+1. **API deployment integration remains.** The local handler implements the
+   TV1 paths in `docs/contracts/API_CONTRACT.md`, derives ownership from API
+   Gateway authorizer context, validates request shapes and maps HTTP errors.
+   Actual API Gateway routes/authorizer configuration, Lambda wiring and live
+   requests have not been tested.
 2. **DynamoDB schema and live concurrency validation.** The account repository
    adds `name`, `currency`, `cash_balance`, `holdings`, and `version` attributes
    to the TV1-owned `Portfolios` item. These fields need migration/deployment
@@ -226,15 +230,16 @@ real market data. Inputs, parameters and dataset SHA-256 are in
 ## API Integration and Cloud Readiness
 
 The API Contract lists TV1 routes for portfolio CRUD, transactions, PnL and
-performance, and TV2 routes for prices and alerts. It does not specify body
-schemas or an authentication mechanism. TV1 API Integration is therefore
-**BLOCKED** pending agreement on framework, payload schema and
-authentication/authorization. No HTTP API behavior is claimed complete.
+performance, and TV2 routes for prices and alerts. `backend/portfolio/api.py`
+implements a local API Gateway proxy handler for TV1, including request
+validation, response encoding, HTTP error mapping and ownership checks based
+on API Gateway authorizer context. API Gateway route/authorizer deployment and
+live requests remain unverified.
 
 Cloud readiness is **PARTIAL**: DynamoDB account, ledger, and snapshot
-repositories are mock-tested; no HTTP handlers, Lambda wiring, IAM policy,
-deployment template, schema migration, or live-table test exists. No AWS
-deployment occurred. The latest follow-up verification is 93 tests passing;
+repositories are mock-tested; no deployed Lambda wiring, IAM policy,
+deployment template, schema migration, live-table test, or live API test exists.
+No AWS deployment occurred. The latest follow-up verification is 97 tests passing;
 see `evidence/week-1/PYTEST_RESULTS.txt` for that current result.
 
 ## Dependencies
@@ -370,8 +375,8 @@ configuration, never in the repository.
 
 ## Next Work, in Priority Order
 
-1. Agree and document TV1 API framework, request/response schemas and
-   authentication/authorization with the team before implementing handlers.
+1. Configure API Gateway routes and authorizer for the implemented TV1 handler;
+   validate the deployed proxy integration.
 2. Agree a durable portfolio/holdings version model and make oversell
    validation plus transaction writes concurrency-safe; add real persistence
    integration tests in an approved AWS test environment.
@@ -418,12 +423,13 @@ The implementation change is recorded in commit
 Portfolio CRUD and the atomic account/ledger repository are recorded in
 `706053609c9162c931e0088b39c9d4096a6f6e2d` at 2026-12-11 17:12:19 +07:00.
 
-This follow-up adds portfolio CRUD at the service/repository layer and an
-atomic, version-guarded DynamoDB portfolio-plus-ledger repository. This path
-has only fake-client verification and its portfolio aggregate attributes
-require agreement/migration before AWS use. It does not claim HTTP API
-handlers, API authorization, live AWS concurrency, live TV2 integration, AWS
-deployment, or Ubuntu verification. The full traceability and current blockers are in
+This follow-up added portfolio CRUD at the service/repository layer and an
+atomic, version-guarded DynamoDB portfolio-plus-ledger repository. The
+2026-12-11 API continuation adds a local authenticated proxy handler and API
+tests. DynamoDB still has only fake-client verification and its aggregate
+attributes require migration agreement before AWS use. No live AWS
+concurrency, live TV2 integration, AWS deployment, or Ubuntu verification is
+claimed. The full traceability and current blockers are in
 `evidence/week-1/REQUIREMENTS_TRACEABILITY.md`,
 `evidence/week-1/TECHNICAL_AUDIT.md`, and
 `evidence/week-1/KNOWN_LIMITATIONS.md`.

@@ -17,7 +17,7 @@
   performance metrics, and a DynamoDB snapshot adapter.
 - DynamoDB transaction ledger rows with duplicate-ID conditional writes and
   paginated strongly consistent reads.
-- Windows Python 3.12.10 run: 93 tests passed, compilation passed, and pinned
+- Windows Python 3.12.10 run: 97 tests passed, compilation passed, and pinned
   dependency consistency passed.
 
 ## Implemented initially, with further work needed
@@ -38,8 +38,8 @@
 
 ## Not integrated or not implemented
 
-- API Gateway/Lambda handlers, API authorization, and agreed request/response
-  schemas. CRUD exists only below the HTTP layer.
+- API Gateway route and authorizer deployment/configuration and live HTTP
+  verification. The local proxy handler and TV1 request mapping are implemented.
 - Live AWS validation of atomic writes, version conflicts, and DynamoDB
   oversell prevention. In-memory concurrency tests and fake clients are not
   evidence of AWS concurrency behavior.
@@ -50,8 +50,8 @@
 
 ## Week 2 work
 
-1. Agree API schemas and authorization with the team before implementing
-   HTTP handlers.
+1. Configure/deploy API Gateway routes and authorizer for the local handler;
+   verify the integration without claiming deployment before it occurs.
 2. Agree and migrate the portfolio aggregate schema, transaction idempotency,
    and version behavior; validate atomic writes in an approved DynamoDB test
    environment.

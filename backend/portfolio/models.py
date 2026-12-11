@@ -38,6 +38,7 @@ class PortfolioAccount:
     cash_balance: Decimal
     holdings: dict[str, Holding]
     version: int
+    owner_id: str | None = None
 
 
 @dataclass(frozen=True)

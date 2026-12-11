@@ -1,4 +1,4 @@
-﻿# Environment Verification — 2026-12-11 (Asia/Bangkok)
+# Environment Verification � 2026-12-11 (Asia/Bangkok)
 
 Command: .venv\\Scripts\\python.exe --version
 Result: Python 3.12.10 (Windows, win32)
@@ -19,3 +19,16 @@ Command: .venv\\Scripts\\python.exe -m compileall -q backend tests scripts
 Result: exit code 0. Captured result: evidence/week-1/COMPILE_RESULTS.txt.
 
 The local `.venv` is ignored and is not committed. No AWS credentials were used; no AWS deployment or integration test was performed.
+
+## 2026-12-11 API implementation follow-up
+
+The source audit found a stashed API prototype that depended on an incompatible
+service/model design and did not enforce portfolio ownership. It was not
+restored verbatim. The current service was connected to a new handler at
+`backend/portfolio/api.py`, using API Gateway authorizer context as the owner
+identity. The updated captured full run has 97 passed, 0 failed; `compileall`
+and `pip check` also exited successfully. Raw command output and Bangkok
+timestamps are recorded in `evidence/week-1/PYTEST_RESULTS.txt`,
+`COMPILE_RESULTS.txt`, and `PIP_CHECK_RESULTS.txt`. These are local unit tests
+and fake DynamoDB tests only; no AWS or API Gateway deployment/integration was
+performed.

@@ -37,6 +37,15 @@
 - Account/atomic-write commit: `706053609c9162c931e0088b39c9d4096a6f6e2d`,
   authored by `bieuhuongtran` at 2026-12-11 17:12:19 +07:00. The evidence
   delivery update follows it on the same branch.
+- Follow-up on 2026-12-11 implements the API Gateway proxy adapter, authorizer-
+  based ownership, request validation, JSON serialization, and HTTP error
+  mapping in `backend/portfolio/api.py`. Three API regression tests bring the
+  local suite to 96 passing tests. This is local handler code, not an AWS
+  deployment or live API Gateway test.
+- Local and Git history inspection found an alternate API module in the stash.
+  It depended on incompatible model/service classes and had no owner check, so
+  it was not restored verbatim; the compatible handler was implemented on the
+  current service and repository interfaces.
 
 ## Member assignment and Git attribution
 
@@ -50,9 +59,8 @@
 
 ## Work remaining
 
-- Portfolio CRUD is implemented at the service/repository layer; TV1 HTTP
-  handlers remain unimplemented.
-- API payload/error/authentication details require a shared contract decision.
+- API handler implementation is local. API Gateway routes and authorizer still
+  need deployment wiring and verification.
 - The new DynamoDB account repository writes the aggregate and ledger
   atomically with a version guard, but its schema migration and AWS behavior
   remain unverified. The older transaction-only adapter is not safe for trade
@@ -63,5 +71,8 @@
 - Live AWS/TV2 integration, AWS deployment, and Ubuntu verification remain
   unperformed.
 
-See `REQUIREMENTS_TRACEABILITY.md`, `TECHNICAL_AUDIT.md`, and
+The 2026-12-10 commit `b332d679afcc2b28e7aabe76cf7c90e1e0ce921a` predates the
+2026-12-11 snapshot, CRUD/atomic repository, evidence, and API follow-up commits.
+See `GIT_HISTORY.txt` for timestamps and file-level history. See
+`REQUIREMENTS_TRACEABILITY.md`, `TECHNICAL_AUDIT.md`, and
 `KNOWN_LIMITATIONS.md` for the evidence behind these statements.

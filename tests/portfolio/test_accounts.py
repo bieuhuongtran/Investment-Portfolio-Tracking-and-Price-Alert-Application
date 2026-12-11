@@ -14,6 +14,7 @@ from backend.portfolio.accounts import (
 from backend.portfolio.exceptions import (
     ConcurrentPortfolioUpdate,
     DuplicateTransactionError,
+    InsufficientCashError,
     InsufficientHoldingError,
     ValidationError,
 )
@@ -63,7 +64,7 @@ def test_portfolio_crud_and_ledger_cash_cost_basis_are_consistent():
 def test_in_memory_portfolio_trades_prevent_oversell_and_insufficient_cash():
     service = PortfolioService(InMemoryPortfolioAccountRepository())
     service.create_portfolio("p1", "Test", initial_cash=Decimal("50"))
-    with pytest.raises(ValidationError, match="insufficient portfolio cash"):
+    with pytest.raises(InsufficientCashError, match="insufficient portfolio cash"):
         service.create_transaction(trade("too-large", "BUY", "3", "20"))
     service.create_transaction(trade("buy", "BUY", "2", "20"))
     with pytest.raises(InsufficientHoldingError, match="exceeds holding"):

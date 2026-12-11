@@ -51,7 +51,7 @@ not modify `backend/market_data/` or `backend/alerts/`.
 ## Repository Structure
 
 ```text
-backend/portfolio/    TV1 ledger, cost basis, valuation and analytics
+backend/portfolio/    TV1 portfolio CRUD/API, ledger, snapshots and analytics
 backend/market_data/  TV2-owned market-data module
 backend/alerts/       TV2-owned price-alert module
 tests/portfolio/      TV1 unit and contract tests
@@ -77,8 +77,10 @@ additional `name`, `currency`, `cash_balance`, `holdings`, and `version`
 attributes need deployment/migration agreement before use with a real table.
 The older transaction-only adapter remains available for ledger reads and
 does not provide aggregate atomicity; production trade writes must use
-`DynamoDBPortfolioAccountRepository`. HTTP handlers and API authorization are
-not implemented because request/error/auth schemas are not agreed. Snapshot
+`DynamoDBPortfolioAccountRepository`. A local API Gateway proxy handler is
+implemented in `backend/portfolio/api.py`; it takes the authenticated owner
+from API Gateway authorizer context and validates request/response data.
+Configure and verify deployed routes and authorizer separately. Snapshot
 valuation covers held assets only; cash flows are not modeled. No live AWS or
 TV2 integration has been run.
 
@@ -120,7 +122,7 @@ Run the full test suite and Python compilation checks from the repository root.
 .\.venv\Scripts\python.exe -m compileall -q backend tests scripts
 ```
 
-The current Windows run completed **93 tests passed, 0 failed**, and
+The current Windows run completed **97 tests passed, 0 failed**, and
 `compileall` and `pip check` passed. Re-run the commands to reproduce; saved
 outputs are in `evidence/week-1/`. The tests use local fakes and synthetic
 data. They do not represent AWS integration or empirical market performance.
@@ -136,9 +138,9 @@ data. They do not represent AWS integration or empirical market performance.
 - [Shared data contract](docs/contracts/DATA_CONTRACT.md)
 - [Shared API contract](docs/contracts/API_CONTRACT.md)
 
-## Limitations and Week 2
+## Integration status
 
-- Agree API schemas and authorization before implementing HTTP handlers.
+- Verify configured API Gateway routes and authorizer when wiring the Lambda.
 - Agree/migrate the TV1 aggregate attributes and verify atomic behavior with
   DynamoDB Local or an approved AWS test table.
 - Agree snapshot cadence, cash-flow treatment, and market-price freshness

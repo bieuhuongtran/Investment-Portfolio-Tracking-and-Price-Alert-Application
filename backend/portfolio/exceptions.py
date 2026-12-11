@@ -20,3 +20,15 @@ class MarketPriceError(PortfolioError):
 
 class ConcurrentPortfolioUpdate(PortfolioError):
     """A portfolio changed after the caller read its version; retry safely."""
+
+
+class InsufficientCashError(PortfolioError):
+    pass
+
+
+class PortfolioAlreadyExists(PortfolioError, ValueError):
+    pass
+
+
+class PortfolioStateConflict(PortfolioError, ValueError):
+    pass

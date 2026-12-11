@@ -74,17 +74,17 @@ canvas, and the existing chart test passes in the headless environment.
 
 - Python: 3.12.10; pytest: 9.2.0; pinned lock install completed.
 - `pip check`: no broken requirements.
-- Pytest: **93 passed, 0 failed**, including four snapshot and six portfolio
-  account/concurrency regression tests.
+- Pytest: **97 passed, 0 failed**, including four API tests and snapshot,
+  account, transaction-cancellation, and local concurrency regression tests.
 - `compileall -q backend tests scripts`: exit code 0.
 - DynamoDB tests use fakes; no AWS test or deployment was performed.
-- Full raw output and local timestamps: `PYTEST_RESULTS.txt` and
-  `COMPILE_RESULTS.txt`.
+- Full raw output and local timestamps: `PYTEST_RESULTS.txt`,
+  `COMPILE_RESULTS.txt`, and `PIP_CHECK_RESULTS.txt`.
 
 ## Security review
 
 At scan time, a value-redacted pattern scan covered textual tracked content
-across 10 reachable local Git commits and 87 working-tree text files for AWS
+across 11 reachable local Git commits and 88 working-tree text files for AWS
 access/secret assignments, GitHub token formats, and credential assignments.
 It found zero matches and no trailing whitespace. Tracked credential filename
 candidates contain only `.env.example`, with empty credential placeholders.
@@ -101,8 +101,10 @@ No credential was exposed in this report.
 3. Snapshot behavior was absent; snapshot capture, persistence adapters,
    history metrics, and four regression tests were added.
 4. Portfolio CRUD and a version-guarded DynamoDB aggregate/ledger transaction
-   path were added with six regression tests. API handlers/auth/schema, schema
-   migration agreement, and live cloud integration remain incomplete.
+   path were added with regression tests. The 2026-12-11 follow-up adds a local
+   authenticated API Gateway proxy handler and API tests. Deployed routes,
+   authorizer configuration, schema migration agreement, and live cloud
+   integration remain incomplete.
 
 ## R3 evidence limits
 

@@ -34,9 +34,16 @@ class PortfolioService:
         *,
         currency: str = "USD",
         initial_cash: Decimal = Decimal("0"),
+        owner_id: str | None = None,
     ) -> PortfolioAccount:
         repository = self._account_repository()
-        return repository.create_portfolio(portfolio_id, name, currency, initial_cash)
+        return repository.create_portfolio(
+            portfolio_id,
+            name,
+            currency,
+            initial_cash,
+            owner_id=owner_id,
+        )
 
     def get_portfolio(self, portfolio_id: str) -> PortfolioAccount:
         return self._account_repository().get_portfolio(portfolio_id)

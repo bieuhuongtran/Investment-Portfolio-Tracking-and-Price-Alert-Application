@@ -14,6 +14,9 @@ from botocore.exceptions import ClientError
 from .exceptions import (
     ConcurrentPortfolioUpdate,
     DuplicateTransactionError,
+    InsufficientCashError,
+    PortfolioAlreadyExists,
+    PortfolioStateConflict,
     ValidationError,
 )
 from .holdings import calculate_holdings
@@ -28,6 +31,7 @@ class PortfolioAccountRepository(Protocol):
         name: str,
         currency: str,
         initial_cash: Decimal,
+        owner_id: str | None = None,
     ) -> PortfolioAccount: ...
 
     def get_portfolio(self, portfolio_id: str) -> PortfolioAccount: ...
@@ -54,12 +58,17 @@ def _validate_portfolio_input(
     name: str,
     currency: str,
     initial_cash: object,
+    owner_id: str | None = None,
 ) -> Decimal:
     if not isinstance(portfolio_id, str) or not portfolio_id.strip():
         raise ValidationError("portfolio_id is required")
     if not isinstance(name, str) or not name.strip():
         raise ValidationError("portfolio name is required")
     validate_currency_code(currency)
+    if owner_id is not None and (
+        not isinstance(owner_id, str) or not owner_id.strip()
+    ):
+        raise ValidationError("owner_id must be a non-empty string")
     cash = decimal_from(initial_cash, "initial_cash")
     if cash < 0:
         raise ValidationError("initial_cash must not be negative")
@@ -80,13 +89,17 @@ class InMemoryPortfolioAccountRepository:
         name: str,
         currency: str = "USD",
         initial_cash: Decimal = Decimal("0"),
+        owner_id: str | None = None,
     ) -> PortfolioAccount:
-        cash = _validate_portfolio_input(portfolio_id, name, currency, initial_cash)
+        cash = _validate_portfolio_input(
+            portfolio_id, name, currency, initial_cash, owner_id
+        )
         with self._lock:
             if portfolio_id in self._portfolios:
-                raise ValueError("portfolio already exists")
+                raise PortfolioAlreadyExists("portfolio already exists")
             portfolio = PortfolioAccount(
-                portfolio_id.strip(), name.strip(), currency, cash, {}, 0
+                portfolio_id.strip(), name.strip(), currency, cash, {}, 0,
+                owner_id.strip() if owner_id is not None else None,
             )
             self._portfolios[portfolio.portfolio_id] = portfolio
             self._transactions[portfolio.portfolio_id] = {}
@@ -116,6 +129,7 @@ class InMemoryPortfolioAccountRepository:
                 current.cash_balance,
                 current.holdings,
                 current.version,
+                current.owner_id,
             )
             self._portfolios[portfolio_id] = updated
             return deepcopy(updated)
@@ -126,7 +140,9 @@ class InMemoryPortfolioAccountRepository:
             if current is None:
                 raise KeyError(portfolio_id)
             if current.version or self._transactions[portfolio_id]:
-                raise ValueError("portfolio with transaction history cannot be deleted")
+                raise PortfolioStateConflict(
+                    "portfolio with transaction history cannot be deleted"
+                )
             del self._portfolios[portfolio_id]
             del self._transactions[portfolio_id]
 
@@ -156,7 +172,7 @@ class InMemoryPortfolioAccountRepository:
             if transaction.transaction_type == "BUY":
                 debit = gross + transaction.fee
                 if debit > current.cash_balance:
-                    raise ValidationError("insufficient portfolio cash")
+                    raise InsufficientCashError("insufficient portfolio cash")
                 cash = current.cash_balance - debit
             else:
                 proceeds = gross - transaction.fee
@@ -171,6 +187,7 @@ class InMemoryPortfolioAccountRepository:
                 cash,
                 open_holdings,
                 current.version + 1,
+                current.owner_id,
             )
             return transaction
 
@@ -219,8 +236,11 @@ class DynamoDBPortfolioAccountRepository:
         name: str,
         currency: str = "USD",
         initial_cash: Decimal = Decimal("0"),
+        owner_id: str | None = None,
     ) -> PortfolioAccount:
-        cash = _validate_portfolio_input(portfolio_id, name, currency, initial_cash)
+        cash = _validate_portfolio_input(
+            portfolio_id, name, currency, initial_cash, owner_id
+        )
         item = {
             "portfolio_id": portfolio_id.strip(),
             "name": name.strip(),
@@ -229,11 +249,18 @@ class DynamoDBPortfolioAccountRepository:
             "holdings": {},
             "version": 0,
         }
-        self.client.put_item(
-            TableName=self.portfolios_table,
-            Item=self._serialize_map(item),
-            ConditionExpression="attribute_not_exists(portfolio_id)",
-        )
+        if owner_id is not None:
+            item["owner_id"] = owner_id.strip()
+        try:
+            self.client.put_item(
+                TableName=self.portfolios_table,
+                Item=self._serialize_map(item),
+                ConditionExpression="attribute_not_exists(portfolio_id)",
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise PortfolioAlreadyExists("portfolio already exists") from error
+            raise
         return self.get_portfolio(portfolio_id.strip())
 
     def get_portfolio(self, portfolio_id: str) -> PortfolioAccount:
@@ -263,6 +290,7 @@ class DynamoDBPortfolioAccountRepository:
             cash_balance=value["cash_balance"],
             holdings=holdings,
             version=int(value["version"]),
+            owner_id=value.get("owner_id"),
         )
 
     def list_portfolios(self) -> list[PortfolioAccount]:
@@ -285,30 +313,46 @@ class DynamoDBPortfolioAccountRepository:
     def rename_portfolio(self, portfolio_id: str, name: str) -> PortfolioAccount:
         if not isinstance(name, str) or not name.strip():
             raise ValidationError("portfolio name is required")
-        self.client.update_item(
-            TableName=self.portfolios_table,
-            Key={"portfolio_id": {"S": portfolio_id}},
-            UpdateExpression="SET #name = :name",
-            ExpressionAttributeNames={"#name": "name"},
-            ExpressionAttributeValues={":name": {"S": name.strip()}},
-            ConditionExpression="attribute_exists(portfolio_id)",
-        )
+        try:
+            self.client.update_item(
+                TableName=self.portfolios_table,
+                Key={"portfolio_id": {"S": portfolio_id}},
+                UpdateExpression="SET #name = :name",
+                ExpressionAttributeNames={"#name": "name"},
+                ExpressionAttributeValues={":name": {"S": name.strip()}},
+                ConditionExpression="attribute_exists(portfolio_id)",
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                raise KeyError(portfolio_id) from error
+            raise
         return self.get_portfolio(portfolio_id)
 
     def delete_portfolio(self, portfolio_id: str) -> None:
-        self.client.delete_item(
-            TableName=self.portfolios_table,
-            Key={"portfolio_id": {"S": portfolio_id}},
-            ConditionExpression=(
-                "attribute_exists(portfolio_id) AND #version = :zero "
-                "AND size(#holdings) = :zero"
-            ),
-            ExpressionAttributeNames={
-                "#version": "version",
-                "#holdings": "holdings",
-            },
-            ExpressionAttributeValues={":zero": {"N": "0"}},
-        )
+        try:
+            self.client.delete_item(
+                TableName=self.portfolios_table,
+                Key={"portfolio_id": {"S": portfolio_id}},
+                ConditionExpression=(
+                    "attribute_exists(portfolio_id) AND #version = :zero "
+                    "AND size(#holdings) = :zero"
+                ),
+                ExpressionAttributeNames={
+                    "#version": "version",
+                    "#holdings": "holdings",
+                },
+                ExpressionAttributeValues={":zero": {"N": "0"}},
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            try:
+                self.get_portfolio(portfolio_id)
+            except KeyError:
+                raise KeyError(portfolio_id) from error
+            raise PortfolioStateConflict(
+                "portfolio with transaction history cannot be deleted"
+            ) from error
 
     def add(self, transaction: Transaction) -> Transaction:
         return self.apply_transaction(transaction)
@@ -322,7 +366,7 @@ class DynamoDBPortfolioAccountRepository:
         if transaction.transaction_type == "BUY":
             debit = gross + transaction.fee
             if debit > account.cash_balance:
-                raise ValidationError("insufficient portfolio cash")
+                raise InsufficientCashError("insufficient portfolio cash")
             next_cash = account.cash_balance - debit
         else:
             proceeds = gross - transaction.fee
@@ -516,6 +560,7 @@ class DynamoDBPortfolioAccountRepository:
             cash_balance=value["cash_balance"],
             holdings=holdings,
             version=int(value["version"]),
+            owner_id=value.get("owner_id"),
         )
 
 
