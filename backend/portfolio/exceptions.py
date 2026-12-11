@@ -16,3 +16,7 @@ class InsufficientHoldingError(PortfolioError):
 
 class MarketPriceError(PortfolioError):
     pass
+
+
+class ConcurrentPortfolioUpdate(PortfolioError):
+    """A portfolio changed after the caller read its version; retry safely."""

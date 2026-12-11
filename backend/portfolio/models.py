@@ -31,6 +31,16 @@ class Holding:
 
 
 @dataclass(frozen=True)
+class PortfolioAccount:
+    portfolio_id: str
+    name: str
+    currency: str
+    cash_balance: Decimal
+    holdings: dict[str, Holding]
+    version: int
+
+
+@dataclass(frozen=True)
 class PortfolioSnapshot:
     portfolio_id: str
     timestamp: datetime

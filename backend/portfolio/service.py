@@ -1,8 +1,11 @@
 from datetime import datetime, timedelta
+from decimal import Decimal
 
+from .accounts import PortfolioAccountRepository
+from .exceptions import MarketPriceError, ValidationError
 from .holdings import calculate_holdings
 from .market_data import MarketDataProvider
-from .models import Holding, PortfolioSnapshot, Transaction
+from .models import Holding, PortfolioAccount, PortfolioSnapshot, Transaction
 from .pnl import realized_pnl_by_transaction
 from .repository import TransactionRepository
 from .snapshots import (
@@ -12,7 +15,6 @@ from .snapshots import (
     snapshot_performance,
 )
 from .transactions import decimal_from, validate_transaction
-from .exceptions import MarketPriceError, ValidationError
 from .valuation import value_portfolio
 
 
@@ -24,6 +26,29 @@ class PortfolioService:
     ) -> None:
         self.repository = repository
         self.snapshot_repository = snapshot_repository or InMemorySnapshotRepository()
+
+    def create_portfolio(
+        self,
+        portfolio_id: str,
+        name: str,
+        *,
+        currency: str = "USD",
+        initial_cash: Decimal = Decimal("0"),
+    ) -> PortfolioAccount:
+        repository = self._account_repository()
+        return repository.create_portfolio(portfolio_id, name, currency, initial_cash)
+
+    def get_portfolio(self, portfolio_id: str) -> PortfolioAccount:
+        return self._account_repository().get_portfolio(portfolio_id)
+
+    def list_portfolios(self) -> list[PortfolioAccount]:
+        return self._account_repository().list_portfolios()
+
+    def rename_portfolio(self, portfolio_id: str, name: str) -> PortfolioAccount:
+        return self._account_repository().rename_portfolio(portfolio_id, name)
+
+    def delete_portfolio(self, portfolio_id: str) -> None:
+        self._account_repository().delete_portfolio(portfolio_id)
 
     def create_snapshot(
         self,
@@ -62,12 +87,27 @@ class PortfolioService:
 
     def create_transaction(self, transaction: Transaction) -> Transaction:
         validate_transaction(transaction)
+        atomic_apply = getattr(self.repository, "apply_transaction", None)
+        if callable(atomic_apply):
+            return atomic_apply(transaction)
         existing = self.repository.list(
             portfolio_id=transaction.portfolio_id,
             asset_id=transaction.asset_id,
         )
         calculate_holdings(existing + [transaction])
         return self.repository.add(transaction)
+
+    def _account_repository(self) -> PortfolioAccountRepository:
+        required = (
+            "create_portfolio",
+            "get_portfolio",
+            "list_portfolios",
+            "rename_portfolio",
+            "delete_portfolio",
+        )
+        if not all(callable(getattr(self.repository, method, None)) for method in required):
+            raise ValidationError("configured repository does not support portfolio CRUD")
+        return self.repository  # type: ignore[return-value]
 
     def get_transactions(
         self,
@@ -90,6 +130,9 @@ class PortfolioService:
         return transactions
 
     def get_holdings(self, portfolio_id: str) -> dict[str, Holding]:
+        account_getter = getattr(self.repository, "get_portfolio", None)
+        if callable(account_getter):
+            return account_getter(portfolio_id).holdings
         return calculate_holdings(
             self.repository.list(portfolio_id=portfolio_id)
         )
