@@ -84,8 +84,6 @@ This confirms the tested alert-to-email flow. Further concurrency and duplicate-
 - Observed no Lambda errors in the displayed monitoring period.
 
 ## 8. Remaining Work
-
-## 8. Remaining Work
 - Review and implement Infrastructure as Code (IaC) for TV2-managed AWS resources.
 - Review remaining integration tests.
 - Finalize Week 3 technical documentation and evidence references.
