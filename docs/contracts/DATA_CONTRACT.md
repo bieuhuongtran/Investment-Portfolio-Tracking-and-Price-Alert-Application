@@ -97,8 +97,14 @@ Existing contract fixture shape, keyed by `asset_id`:
 `tests/fixtures/latest_prices.json` and `tests/test_data_contract.py` validate
 the fixture shape and basic values. Do not change this schema or its key in
 this work. TV2 collector owns writes and must avoid replacing a newer quote
-with an older one. TV1's `LatestPriceProvider` consumes normalized IDs and
-requires an explicit freshness limit; no live adapter is present.
+with an older one. `timestamp` is the provider quote time; `fetched_at` is set
+after a successful provider request. When the quote timestamp and all quote
+fields are unchanged, a conditional update may advance only `fetched_at`, and
+only to a later successful fetch time. A same-timestamp quote with changed
+price or provider metadata is a conflict and must not silently replace the
+existing quote. Older quotes and cached responses with a non-newer `fetched_at`
+must not refresh the record. TV1's `LatestPriceProvider` consumes normalized
+IDs and requires an explicit freshness limit; no live adapter is present.
 
 ## Proposed schema: AlertRules (TV2)
 

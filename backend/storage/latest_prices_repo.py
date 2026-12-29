@@ -7,6 +7,8 @@ from boto3.dynamodb.conditions import Attr
 
 class LatestPricesRepository:
     TABLE_NAME = "LatestPrices"
+    SAVE_ATTEMPTS = 3
+    WRITTEN_STATUSES = {"inserted", "updated", "refreshed"}
 
     REQUIRED_FIELDS = {
         "asset_id",
@@ -98,23 +100,105 @@ class LatestPricesRepository:
 
         return validated_item
 
-    def save_price(self, item):
+    def save_price_with_status(self, item):
+        """Persist a quote and return its explicit DynamoDB outcome.
+
+        ``timestamp`` identifies the provider quote. ``fetched_at`` identifies
+        a successful provider fetch. A repeat of the exact same quote may
+        advance only ``fetched_at``; all write conditions are evaluated by
+        DynamoDB so a racing, newer quote cannot be overwritten.
+        """
         validated_item = self._validate_item(item)
+        conditional_failure = (
+            self.table.meta.client.exceptions.ConditionalCheckFailedException
+        )
 
-        try:
-            self.table.put_item(
-                Item=validated_item,
-                ConditionExpression=(
-                    Attr("timestamp").not_exists()
-                    | Attr("timestamp").lt(
+        for _ in range(self.SAVE_ATTEMPTS):
+            try:
+                self.table.put_item(
+                    Item=validated_item,
+                    ConditionExpression=Attr("asset_id").not_exists(),
+                )
+                return "inserted"
+            except conditional_failure:
+                pass
+
+            try:
+                self.table.put_item(
+                    Item=validated_item,
+                    ConditionExpression=Attr("timestamp").lt(
                         validated_item["timestamp"]
-                    )
-                ),
-            )
-            return True
+                    ),
+                )
+                return "updated"
+            except conditional_failure:
+                pass
 
-        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
-            return False
+            same_quote = (
+                Attr("timestamp").eq(validated_item["timestamp"])
+                & Attr("symbol").eq(validated_item["symbol"])
+                & Attr("asset_type").eq(validated_item["asset_type"])
+                & Attr("price").eq(validated_item["price"])
+                & Attr("currency").eq(validated_item["currency"])
+                & Attr("source").eq(validated_item["source"])
+                & Attr("fetched_at").lt(validated_item["fetched_at"])
+            )
+            try:
+                self.table.update_item(
+                    Key={"asset_id": validated_item["asset_id"]},
+                    UpdateExpression="SET #fetched_at = :fetched_at",
+                    ConditionExpression=same_quote,
+                    ExpressionAttributeNames={"#fetched_at": "fetched_at"},
+                    ExpressionAttributeValues={
+                        ":fetched_at": validated_item["fetched_at"],
+                    },
+                )
+                return "refreshed"
+            except conditional_failure:
+                pass
+
+            response = self.table.get_item(
+                Key={"asset_id": validated_item["asset_id"]},
+                ConsistentRead=True,
+            )
+            current = response.get("Item")
+            if current is None:
+                # The item may have been deleted between conditional writes.
+                # Retry the conditional insert without risking an overwrite.
+                continue
+
+            try:
+                current = self._validate_item(current)
+            except ValueError:
+                return "conflict"
+
+            if current["timestamp"] > validated_item["timestamp"]:
+                return "skipped_older"
+            if current["timestamp"] < validated_item["timestamp"]:
+                # A concurrent write changed the row during this attempt.
+                continue
+
+            quote_fields = (
+                "symbol",
+                "asset_type",
+                "price",
+                "currency",
+                "source",
+            )
+            if any(
+                current[field] != validated_item[field]
+                for field in quote_fields
+            ):
+                return "conflict"
+
+            if current["fetched_at"] >= validated_item["fetched_at"]:
+                return "unchanged"
+
+        return "failed"
+
+    def save_price(self, item):
+        """Backward-compatible boolean wrapper around the detailed result."""
+        return self.save_price_with_status(item) in self.WRITTEN_STATUSES
 
     def get_price(self, asset_id):
         if not isinstance(asset_id, str) or not asset_id.strip():

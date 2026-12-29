@@ -15,19 +15,45 @@ def lambda_handler(event, context):
         result = collector.collect_all()
 
         logger.info(
-            "Collector execution completed: total=%s successful=%s failed=%s",
-            result["total"],
-            result["successful"],
-            result["failed"],
+            json.dumps({
+                "event": "collector_execution_completed",
+                "total": result["total"],
+                "successful": result["successful"],
+                "fetch_successful": result.get(
+                    "fetch_successful", result["successful"]
+                ),
+                "latest_price_written": result.get(
+                    "latest_price_written", result["successful"]
+                ),
+                "latest_price_skipped": result.get(
+                    "latest_price_skipped", 0
+                ),
+                "latest_price_conflicts": result.get(
+                    "latest_price_conflicts", 0
+                ),
+                "latest_price_outcomes": result.get(
+                    "latest_price_outcomes", {}
+                ),
+                "failed": result["failed"],
+            }, sort_keys=True),
+        )
+
+        partial_result = (
+            result["failed"] > 0
+            or result.get("latest_price_skipped", 0) > 0
+            or result.get("latest_price_conflicts", 0) > 0
         )
 
         return {
-            "statusCode": 200 if result["failed"] == 0 else 207,
+            "statusCode": 207 if partial_result else 200,
             "body": json.dumps(result, default=str),
         }
 
-    except Exception:
-        logger.exception("Collector Lambda execution failed")
+    except Exception as exc:
+        logger.error(json.dumps({
+            "event": "collector_execution_failed",
+            "error_type": type(exc).__name__,
+        }, sort_keys=True))
 
         return {
             "statusCode": 500,
