@@ -124,6 +124,17 @@ def test_latest_prices_freshness_uses_fetched_at_not_market_timestamp():
     assert provider.get_record("stock:AAPL").fetched_at == now - timedelta(minutes=1)
 
 
+def test_latest_prices_rejects_stale_fetched_at_after_no_refresh():
+    stale_time = NOW - timedelta(minutes=16)
+    row = item(
+        timestamp="2026-12-18T11:59:00Z",
+        fetched_at=stale_time.isoformat().replace("+00:00", "Z"),
+    )
+
+    with pytest.raises(MarketPriceError, match="record is stale"):
+        provider(Table(row)).get_record("stock:AAPL")
+
+
 def test_latest_prices_rejects_invalid_fetched_at_and_does_not_use_zero():
     with pytest.raises(MarketPriceError, match="fetched_at must be UTC ISO-8601"):
         provider(Table(item(fetched_at="not-a-timestamp"))).get_record("stock:AAPL")

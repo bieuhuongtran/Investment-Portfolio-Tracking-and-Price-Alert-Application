@@ -40,6 +40,12 @@ class MemoryLatestPricesTable:
         self.error_code = error_code
         self.get_requests = []
         self.put_requests = []
+        conditional_error = type("ConditionalCheckFailedException", (Exception,), {})
+        self.meta = type("Meta", (), {})()
+        self.meta.client = type("Client", (), {})()
+        self.meta.client.exceptions = type("Exceptions", (), {
+            "ConditionalCheckFailedException": conditional_error,
+        })()
 
     def put_item(self, *, Item, **kwargs):
         self.put_requests.append({"Item": deepcopy(Item), **kwargs})

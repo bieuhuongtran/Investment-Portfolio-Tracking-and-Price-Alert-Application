@@ -19,6 +19,7 @@ from backend.portfolio.models import Transaction
 from backend.portfolio.service import PortfolioService
 from backend.portfolio.snapshots import InMemorySnapshotRepository
 from scripts.smoke_test_latest_prices import run_smoke
+from backend.storage.latest_prices_repo import LatestPricesRepository
 
 
 AS_OF = datetime(2026, 12, 8, 8, 10, tzinfo=timezone.utc)
@@ -254,3 +255,73 @@ def test_live_smoke_compares_account_scope_and_reads_only_all_four_items():
     assert len(table.requests) == len(ASSETS)
     assert all(request["ConsistentRead"] is True for request in table.requests)
     assert all("put_item" not in request for request in table.requests)
+
+
+def test_same_quote_refresh_makes_stale_portfolio_price_fresh():
+    class ConditionalRefreshTable:
+        def __init__(self, items):
+            self.items = items
+            self.meta = type("Meta", (), {})()
+            self.meta.client = type("Client", (), {})()
+            self.meta.client.exceptions = type("Exceptions", (), {
+                "ConditionalCheckFailedException": type(
+                    "ConditionalCheckFailedException", (Exception,), {}
+                ),
+            })()
+
+        def put_item(self, *, Item, **kwargs):
+            existing = self.items.get(Item["asset_id"])
+            if existing is None:
+                self.items[Item["asset_id"]] = dict(Item)
+                return {}
+            if existing["timestamp"] < Item["timestamp"]:
+                self.items[Item["asset_id"]] = dict(Item)
+                return {}
+            raise self.meta.client.exceptions.ConditionalCheckFailedException()
+
+        def update_item(self, *, Key, ExpressionAttributeValues, **kwargs):
+            current = self.items[Key["asset_id"]]
+            current["fetched_at"] = ExpressionAttributeValues[":fetched_at"]
+            return {}
+
+        def get_item(self, *, Key, **kwargs):
+            row = self.items.get(Key["asset_id"])
+            return {"Item": row} if row else {}
+
+    rows = fixture_items()
+    rows["stock:AAPL"]["fetched_at"] = "2026-12-08T07:40:05Z"
+    table = ConditionalRefreshTable(rows)
+    candidate = {
+        **rows["stock:AAPL"],
+        "price": Decimal(rows["stock:AAPL"]["price"]),
+        "fetched_at": "2026-12-08T08:10:00Z",
+    }
+
+    result = LatestPricesRepository(table).save_price_with_status(candidate)
+
+    assert result == "refreshed"
+    assert rows["stock:AAPL"]["fetched_at"] == (
+        "2026-12-08T08:10:00.000000Z"
+    )
+    now = datetime(2026, 12, 8, 8, 10, 5, tzinfo=timezone.utc)
+    provider = DynamoDBLatestPriceProvider(
+        table,
+        max_age_by_asset_type=FRESHNESS,
+        clock=lambda: now,
+    )
+    service = portfolio_service_with_four_assets()
+    api = handler(
+        service,
+        price_provider=provider,
+        price_max_age_by_asset={},
+        clock=lambda: now,
+    )
+
+    response = api({
+        "httpMethod": "GET",
+        "path": "/portfolios/p-tv2/pnl",
+        "requestContext": {"authorizer": {"claims": {"sub": "alice"}}},
+    })
+
+    assert response["statusCode"] == 200
+    assert Decimal(json.loads(response["body"])["asset_market_values"]["stock:AAPL"]) == Decimal("1600")
