@@ -1,229 +1,782 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
-import { Doughnut, Line } from "react-chartjs-2";
-import {
-  ArcElement, CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale,
-  LineElement, PointElement, Tooltip,
-} from "chart.js";
+import { useState, useEffect, useRef } from "react";
+import type { FormEvent } from "react";
 import { PortfolioApi } from "./api";
-import type { PerformanceResponse, Portfolio, Snapshot, Transaction, Valuation } from "./types";
+import type {
+  Portfolio,
+  PerformanceResponse,
+  Valuation,
+  Transaction,
+} from "./types";
+import {
+  demoPortfolio,
+  demoSnapshots,
+  demoTransactions,
+  demoValues,
+} from "./demo";
+import { Charts } from "./Charts";
 
-ChartJS.register(ArcElement, CategoryScale, Filler, Legend, LinearScale, LineElement, PointElement, Tooltip);
-
-const demoPortfolio: Portfolio = {
-  portfolio_id: "demo-retirement", name: "Long term", currency: "USD", cash_balance: "4200.00", version: 4,
-  holdings: {
-    "stock:AAPL": { asset_id: "stock:AAPL", quantity: "24", remaining_cost_basis: "4080", average_cost: "170", currency: "USD" },
-    "stock:MSFT": { asset_id: "stock:MSFT", quantity: "9", remaining_cost_basis: "3150", average_cost: "350", currency: "USD" },
-    "crypto:BTC": { asset_id: "crypto:BTC", quantity: "0.025", remaining_cost_basis: "1425", average_cost: "57000", currency: "USD" },
-  },
-};
-const demoValues: Valuation = {
-  currency: "USD", asset_market_values: { "stock:AAPL": "4680", "stock:MSFT": "4050", "crypto:BTC": "1700" },
-  total_asset_market_value: "10430", remaining_cost_basis: "8655", unrealized_pnl: "1775",
-  realized_pnl: "320", total_pnl: "2095", asset_weights: { "stock:AAPL": "0.4487", "stock:MSFT": "0.3883", "crypto:BTC": "0.1630" },
-};
-const demoSnapshots: Snapshot[] = [
-  { timestamp: "2026-10-01T00:00:00Z", total_value: "9100", currency: "USD" },
-  { timestamp: "2026-10-15T00:00:00Z", total_value: "9380", currency: "USD" },
-  { timestamp: "2026-11-01T00:00:00Z", total_value: "9620", currency: "USD" },
-  { timestamp: "2026-11-15T00:00:00Z", total_value: "10010", currency: "USD" },
-  { timestamp: "2026-12-01T00:00:00Z", total_value: "10430", currency: "USD" },
-];
-const demoTransactions: Transaction[] = [
-  { transaction_id: "demo-tx-3", asset_id: "crypto:BTC", transaction_type: "BUY", quantity: "0.025", unit_price: "57000", fee: "0", currency: "USD", executed_at: "2026-11-18T10:30:00Z" },
-  { transaction_id: "demo-tx-2", asset_id: "stock:MSFT", transaction_type: "BUY", quantity: "9", unit_price: "350", fee: "0", currency: "USD", executed_at: "2026-11-10T09:45:00Z" },
-  { transaction_id: "demo-tx-1", asset_id: "stock:AAPL", transaction_type: "BUY", quantity: "24", unit_price: "170", fee: "0", currency: "USD", executed_at: "2026-10-20T14:12:00Z" },
-];
-
-const money = (value: string | number, currency = "USD") => new Intl.NumberFormat("en-US", {
-  style: "currency", currency, maximumFractionDigits: 2,
-}).format(Number(value) || 0);
-const symbol = (assetId: string) => assetId.split(":")[1] ?? assetId;
-
-export default function App() {
-  const [demoMode, setDemoMode] = useState(import.meta.env.VITE_DEMO_MODE === "true");
-  const [apiUrl, setApiUrl] = useState(import.meta.env.VITE_API_BASE_URL ?? "");
-  const [token, setToken] = useState("");
-  const [portfolios, setPortfolios] = useState<Portfolio[]>(demoMode ? [demoPortfolio] : []);
-  const [selectedId, setSelectedId] = useState(demoMode ? demoPortfolio.portfolio_id : "");
-  const [valuation, setValuation] = useState<Valuation | null>(demoMode ? demoValues : null);
-  const [performance, setPerformance] = useState<PerformanceResponse | null>(demoMode ? { snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } } : null);
-  const [transactions, setTransactions] = useState<Transaction[]>(demoMode ? demoTransactions : []);
-  const [query, setQuery] = useState("");
-  const [notice, setNotice] = useState("");
+const base = import.meta.env.VITE_API_BASE_URL?.trim();
+const client = import.meta.env.VITE_COGNITO_CLIENT_ID?.trim();
+const fmt = (n: number | string | undefined, currency = "USD") =>
+  n == null || !Number.isFinite(Number(n))
+    ? "—"
+    : new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency,
+        maximumFractionDigits: 2,
+      }).format(Number(n));
+const displayName = (p: Portfolio) =>
+  p.name
+    .replace(/^TV[12](?:\s+TV[12])?\s+/i, "")
+    .replace(/^Integration Test$/i, "Danh mục thử nghiệm") || "Danh mục";
+const ticker = (id: string) => id.split(":").pop();
+const date = (time?: string) =>
+  time
+    ? new Date(time).toLocaleString("vi-VN", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      })
+    : "—";
+const errorText = (e: unknown) =>
+  e instanceof TypeError
+    ? "Không kết nối được máy chủ. Kiểm tra mạng và địa chỉ API."
+    : e instanceof Error
+      ? e.message
+      : "Không tải được dữ liệu.";
+const tone = (n?: number | string) =>
+  Number(n) > 0 ? "gain" : Number(n) < 0 ? "loss" : "";
+type Details = { v?: Valuation; p?: PerformanceResponse; t?: Transaction[] };
+type Action = "Tạo danh mục" | "Đổi tên" | "Xóa danh mục" | "Ghi giao dịch";
+function Logo() {
+  return (
+    <strong className="logo">
+      <svg
+        width="29"
+        height="29"
+        viewBox="0 0 30 30"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        <path d="M2 15l7-4v16H2zm10-5 7-4v21h-7zm10-5 7-4v26h-7z" />
+      </svg>
+      Danh mục đầu tư
+    </strong>
+  );
+}
+function Login({
+  open,
+  preview,
+}: {
+  open: (session: { api: PortfolioApi; rows: Portfolio[] }) => void;
+  preview: () => void;
+}) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [tradeOpen, setTradeOpen] = useState(false);
-  const [createName, setCreateName] = useState("");
-  const [tradeSide, setTradeSide] = useState<"BUY" | "SELL">("BUY");
-  const [assetId, setAssetId] = useState("stock:AAPL");
-  const [quantity, setQuantity] = useState("");
-  const [unitPrice, setUnitPrice] = useState("");
-  const [fee, setFee] = useState("0");
-
-  const api = useMemo(() => new PortfolioApi(apiUrl, token), [apiUrl, token]);
-  const selected = portfolios.find((portfolio) => portfolio.portfolio_id === selectedId);
-  const nowLabel = new Date().toLocaleDateString("en-US", {
-    weekday: "long", month: "long", day: "numeric", year: "numeric",
-  }).toUpperCase();
-  const roi = Number(valuation?.remaining_cost_basis ?? 0) > 0
-    ? (Number(valuation?.unrealized_pnl ?? 0) / Number(valuation?.remaining_cost_basis ?? 1)) * 100
-    : 0;
-
-  function toggleDemoMode() {
-    if (demoMode) {
-      setDemoMode(false); setPortfolios([]); setSelectedId(""); setValuation(null);
-      setPerformance(null); setTransactions([]); return;
-    }
-    setDemoMode(true); setPortfolios([demoPortfolio]); setSelectedId(demoPortfolio.portfolio_id);
-    setValuation(demoValues);
-    setPerformance({ snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } });
-    setTransactions(demoTransactions); setError("");
-  }
-
-  const refresh = useCallback(async () => {
-    if (demoMode) {
-      setPortfolios([demoPortfolio]); setSelectedId(demoPortfolio.portfolio_id);
-      setValuation(demoValues); setPerformance({ snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } });
-      setTransactions(demoTransactions); setError(""); return;
-    }
-    if (!apiUrl || !token) return;
-    setBusy(true); setError("");
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget);
+    setBusy(true);
+    setError("");
     try {
-      const rows = await api.portfolios();
-      setPortfolios(rows);
-      const nextId = rows.some((row) => row.portfolio_id === selectedId) ? selectedId : rows[0]?.portfolio_id ?? "";
-      setSelectedId(nextId);
-      if (!nextId) { setValuation(null); setPerformance(null); setTransactions([]); return; }
-      const [v, p, t] = await Promise.all([api.valuation(nextId), api.performance(nextId), api.transactions(nextId)]);
-      setValuation(v); setPerformance(p); setTransactions(t);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load portfolio data");
-    } finally { setBusy(false); }
-  }, [api, apiUrl, demoMode, selectedId, token]);
-
-  useEffect(() => { if (!demoMode) void refresh(); }, [refresh, demoMode]);
-
-  const filteredHoldings = Object.values(selected?.holdings ?? {}).filter((holding) =>
-    holding.asset_id.toLowerCase().includes(query.toLowerCase()));
-  const snapshotRows = performance?.snapshots ?? [];
-  const recentTransactions = [...transactions].sort(
-    (left, right) => Date.parse(right.executed_at) - Date.parse(left.executed_at),
-  );
-  const valuesByAsset = valuation?.asset_market_values ?? {};
-  const lineData = {
-    labels: snapshotRows.map((row) => new Date(row.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" })),
-    datasets: [{ data: snapshotRows.map((row) => Number(row.total_value)), fill: true, tension: 0.36,
-      borderColor: "#4778eb", borderWidth: 2.5, pointRadius: 2.5, pointBackgroundColor: "#fff",
-      backgroundColor: (context: { chart: { ctx: CanvasRenderingContext2D; chartArea?: { top: number; bottom: number } } }) => {
-        const { ctx, chartArea } = context.chart; if (!chartArea) return "rgba(71,120,235,.08)";
-        const gradient = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-        gradient.addColorStop(0, "rgba(71,120,235,.22)"); gradient.addColorStop(1, "rgba(71,120,235,0)"); return gradient;
-      },
-    }],
-  };
-  const doughnutData = {
-    labels: Object.keys(valuesByAsset).map(symbol),
-    datasets: [{ data: Object.values(valuesByAsset).map(Number), backgroundColor: ["#4778eb", "#23a78b", "#f0ad58", "#aa83ed"], borderWidth: 0, hoverOffset: 5 }],
-  };
-  const chartOptions = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: (item: { parsed: { y: number | null } }) => money(item.parsed.y ?? 0, selected?.currency) } } }, scales: { x: { grid: { display: false }, border: { display: false }, ticks: { color: "#8b94a7", maxTicksLimit: 6 } }, y: { grid: { color: "#edf0f5" }, border: { display: false }, ticks: { color: "#8b94a7", callback: (value: string | number) => `$${Number(value).toLocaleString()}` } } } } as const;
-
-  async function createPortfolio(event: FormEvent) {
-    event.preventDefault(); setNotice(""); setError("");
-    const id = `portfolio-${crypto.randomUUID()}`;
-    try {
-      if (demoMode) {
-        const next: Portfolio = { ...demoPortfolio, portfolio_id: id, name: createName.trim(), holdings: {}, cash_balance: "0", version: 0 };
-        setPortfolios((previous) => [...previous, next]); setSelectedId(id); setValuation(null); setPerformance(null); setTransactions([]);
-      } else {
-        const created = await api.createPortfolio({ portfolio_id: id, name: createName.trim(), currency: "USD" });
-        setPortfolios((previous) => [...previous, created]); setSelectedId(id);
-        setValuation(null); setPerformance(null); setTransactions([]);
+      const url = new URL(base || String(form.get("url")));
+      if (
+        url.protocol !== "https:" ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash
+      )
+        throw Error("Hãy nhập địa chỉ HTTPS của API.");
+      let token = String(form.get("token") || "")
+        .trim()
+        .replace(/^Bearer\s+/i, "");
+      if (client && base) {
+        const res = await fetch(
+          "https://cognito-idp.us-east-1.amazonaws.com/",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-amz-json-1.1",
+              "X-Amz-Target": "AWSCognitoIdentityProviderService.InitiateAuth",
+            },
+            body: JSON.stringify({
+              AuthFlow: "USER_PASSWORD_AUTH",
+              ClientId: client,
+              AuthParameters: {
+                USERNAME: String(form.get("user")).trim(),
+                PASSWORD: form.get("password"),
+              },
+            }),
+          },
+        );
+        const data = await res.json();
+        if (data.ChallengeName)
+          throw Error("Tài khoản cần xác minh thêm trong Cognito.");
+        if (!res.ok || !data.AuthenticationResult?.IdToken)
+          throw Error(
+            "Không đăng nhập được. Kiểm tra tài khoản và cấu hình Cognito.",
+          );
+        token = data.AuthenticationResult.IdToken;
       }
-      setCreateOpen(false); setCreateName(""); setNotice("Portfolio created.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Create failed"); }
+      if (!token) throw Error("Vui lòng nhập ID token.");
+      const api = new PortfolioApi(
+        import.meta.env.DEV && base ? "/portfolio-api" : url.href,
+        token,
+      );
+      const rows = await api.portfolios();
+      if (!Array.isArray(rows)) throw Error("API trả về dữ liệu không hợp lệ.");
+      open({ api, rows });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
   }
-
-  async function renamePortfolio() {
-    if (!selected) return;
-    const nextName = window.prompt("Portfolio name", selected.name)?.trim();
-    if (!nextName) return;
-    try {
-      if (!demoMode) await api.renamePortfolio(selected.portfolio_id, nextName);
-      setPortfolios((rows) => rows.map((row) => row.portfolio_id === selected.portfolio_id ? { ...row, name: nextName } : row));
-      setNotice("Portfolio name updated.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Rename failed"); }
-  }
-
-  async function deletePortfolio() {
-    if (!selected || !window.confirm(`Delete “${selected.name}”? Only an empty portfolio can be deleted.`)) return;
-    try {
-      if (!demoMode) await api.deletePortfolio(selected.portfolio_id);
-      const remaining = portfolios.filter((row) => row.portfolio_id !== selected.portfolio_id);
-      setPortfolios(remaining); setSelectedId(remaining[0]?.portfolio_id ?? ""); setValuation(null); setPerformance(null); setTransactions([]);
-      setNotice("Portfolio deleted.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Delete failed"); }
-  }
-
-  async function submitTrade(event: FormEvent) {
-    event.preventDefault(); if (!selected) return;
-    const id = crypto.randomUUID();
-    const trade: Transaction = { transaction_id: id, asset_id: assetId.trim(), transaction_type: tradeSide,
-      quantity, unit_price: unitPrice, fee, currency: selected.currency, executed_at: new Date().toISOString() };
-    try {
-      if (!demoMode) await api.trade({ ...trade, portfolio_id: selected.portfolio_id });
-      else setTransactions((rows) => [trade, ...rows]);
-      setTradeOpen(false); setNotice(demoMode ? "Demo transaction added for this session; sample valuation remains illustrative." : "Simulated trade recorded.");
-      if (!demoMode) await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Trade failed"); }
-  }
-
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">N</div><span>northstar<span className="brand-dot">.</span></span></div>
-      <div className="workspace-label">WORKSPACE</div>
-      <nav><a className="nav-item active"><span className="nav-icon">◫</span> Overview</a><a className="nav-item"><span className="nav-icon">▤</span> Portfolios</a><a className="nav-item"><span className="nav-icon">⌁</span> Analytics</a></nav>
-      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon">?</div><div><strong>Need a hand?</strong><span>Visit the help center</span></div><span className="arrow">↗</span></div><div className="profile"><div className="avatar">HB</div><div className="profile-copy"><strong>Hương Biểu</strong><span>Personal workspace</span></div><button className="dots" aria-label="Profile menu">···</button></div></div>
-    </aside>
-    <main className="main-content">
-      <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <b>Portfolio overview</b></div><div className="top-actions"><span className="market-status"><i className={valuation ? "ready" : "waiting"} /> Market data <b>{demoMode ? "Sample" : valuation ? "Eligible" : "Not connected"}</b></span><button className="icon-button" aria-label="Notifications">♧<i className="notification-dot" /></button><div className="top-avatar">HB</div></div></header>
-      <div className="page-wrap">
-        <div className="page-heading"><div><div className="eyebrow">{nowLabel}</div><h1>Good morning, Hương <span>✦</span></h1><p>Here’s what’s happening with your investments today.</p></div><div className="heading-actions"><button className="button button-quiet" onClick={toggleDemoMode}>{demoMode ? "Demo mode · On" : "Demo mode · Off"}</button><button className="button button-primary" onClick={() => setTradeOpen(true)} disabled={!selected}>＋ New transaction</button></div></div>
-        {demoMode && <div className="demo-banner"><span>◈</span><div><b>Demo workspace</b><span>Illustrative sample values only. They are not live prices or investment results.</span></div><button onClick={() => setDemoMode(false)}>Switch to API</button></div>}
-        {!demoMode && <div className="connection-panel"><div><b>Connect your portfolio API</b><span>Use your deployed API URL and a short-lived Cognito access token. The token stays in this tab only.</span></div><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api-id.execute-api.us-east-1.amazonaws.com/dev" aria-label="API base URL"/><input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Cognito bearer token" aria-label="Cognito bearer token"/><button className="button button-primary" onClick={() => void refresh()}>Connect</button></div>}
-        {error && <div className="alert alert-error"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
-        {notice && <div className="alert alert-success"><span>✓</span>{notice}<button onClick={() => setNotice("")}>×</button></div>}
-        <section className="portfolio-toolbar"><div className="portfolio-picker"><div className="portfolio-avatar">{selected?.name.slice(0, 1) ?? "—"}</div><div className="select-copy"><span>ACTIVE PORTFOLIO</span><select value={selectedId} onChange={(e) => { setSelectedId(e.target.value); if (demoMode) { const isSample = e.target.value === demoPortfolio.portfolio_id; setValuation(isSample ? demoValues : null); setPerformance(isSample ? { snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } } : null); setTransactions(isSample ? demoTransactions : []); } }} aria-label="Active portfolio">{portfolios.length === 0 && <option value="">No portfolios yet</option>}{portfolios.map((item) => <option key={item.portfolio_id} value={item.portfolio_id}>{item.name}</option>)}</select></div><button className="dots toolbar-dots" aria-label="Portfolio actions" onClick={() => void renamePortfolio()}>···</button></div><div className="toolbar-right"><span className="last-updated">{valuation ? "Prices eligible · quote time unavailable" : "No eligible valuation"}</span><button className="button button-outline" onClick={() => setCreateOpen(true)}>＋ Add portfolio</button><button className="button button-outline" onClick={() => void deletePortfolio()} disabled={!selected}>Delete</button></div></section>
-        {busy && <div className="loading-line"><i /> Refreshing portfolio data…</div>}
-        {!selected && !busy ? <div className="empty-state"><div className="empty-icon">◫</div><h2>Your portfolio starts here</h2><p>Create a portfolio to track holdings, simulated trades, and snapshots.</p><button className="button button-primary" onClick={() => setCreateOpen(true)}>＋ Create portfolio</button></div> : <>
-          <section className="metric-grid">
-            <Metric title="Total portfolio value" value={money(Number(valuation?.total_asset_market_value ?? 0) + Number(selected?.cash_balance ?? 0), selected?.currency)} change="Across invested assets & cash" icon="◈" tone="blue" />
-            <Metric title="Total cost basis" value={money(valuation?.remaining_cost_basis ?? "0", selected?.currency)} change="Current open positions" icon="◷" tone="violet" />
-            <Metric title="Unrealized P&L" value={money(valuation?.unrealized_pnl ?? "0", selected?.currency)} change="On open positions" icon="↗" tone="green" positive={Number(valuation?.unrealized_pnl ?? 0) >= 0} />
-            <Metric title="Realized P&L" value={money(valuation?.realized_pnl ?? "0", selected?.currency)} change="From completed sells" icon="⌁" tone="orange" positive={Number(valuation?.realized_pnl ?? 0) >= 0} />
-            <Metric title="Unrealized ROI" value={`${roi.toFixed(2)}%`} change="Unrealized P&L / open cost basis" icon="％" tone="blue" positive={roi >= 0} />
-          </section>
-          <div className="content-grid">
-            <section className="card performance-card"><div className="card-heading"><div><h2>Portfolio performance</h2><p>Value captured in saved snapshots</p></div><span className="pill">Snapshot history</span></div><div className="performance-total">{money(Number(valuation?.total_asset_market_value ?? 0) + Number(selected?.cash_balance ?? 0), selected?.currency)}<span className="range-chip">All time⌄</span></div><div className="chart-area">{snapshotRows.length >= 2 ? <Line data={lineData} options={chartOptions} /> : <div className="chart-empty">Add at least two snapshots to see portfolio history.</div>}</div><div className="chart-footer"><span><i className="legend-dot blue" />Portfolio value</span><span>{snapshotRows.length} saved snapshots</span></div></section>
-            <section className="card allocation-card"><div className="card-heading"><div><h2>Asset allocation</h2><p>Current invested value</p></div><button className="dots" aria-label="Allocation options">···</button></div><div className="donut-wrap">{Object.keys(valuesByAsset).length ? <><Doughnut data={doughnutData} options={{ cutout: "76%", plugins: { legend: { display: false } }, maintainAspectRatio: false }} /><div className="donut-center"><span>Invested</span><b>{money(valuation?.total_asset_market_value ?? "0", selected?.currency)}</b></div></> : <div className="chart-empty">Allocation appears after eligible market prices are available.</div>}</div><div className="allocation-legend">{Object.entries(valuesByAsset).map(([asset, value], index) => <div className="legend-row" key={asset}><span className={`legend-dot c${index % 4}`} /><span>{symbol(asset)}</span><b>{money(value, selected?.currency)}</b><small>{((Number(value) / Number(valuation?.total_asset_market_value || 1)) * 100).toFixed(1)}%</small></div>)}</div></section>
-          </div>
-          <section className="card holdings-card"><div className="card-heading holdings-heading"><div><h2>Holdings</h2><p>Your currently open positions <span className="count-pill">{filteredHoldings.length}</span></p></div><div className="table-actions"><label className="search"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search assets" /></label><button className="button button-outline small" onClick={() => setTradeOpen(true)}>＋ Trade</button></div></div><div className="table-scroll"><table><thead><tr><th>ASSET</th><th>QUANTITY</th><th>AVG. COST</th><th>PRICE</th><th>MARKET VALUE</th><th>UNREALIZED P&L</th><th>ROI</th><th>LAST UPDATED</th></tr></thead><tbody>{filteredHoldings.map((holding) => { const market = valuesByAsset[holding.asset_id]; const current = market ? Number(market) / Number(holding.quantity) : null; const pnl = market ? Number(market) - Number(holding.remaining_cost_basis) : null; const holdingRoi = Number(holding.remaining_cost_basis) > 0 && pnl !== null ? pnl / Number(holding.remaining_cost_basis) * 100 : null; return <tr key={holding.asset_id}><td><div className="asset-cell"><div className={`asset-icon ${holding.asset_id.startsWith("crypto") ? "crypto" : "stock"}`}>{symbol(holding.asset_id).slice(0, 1)}</div><div><b>{symbol(holding.asset_id)}</b><span>{holding.asset_id.startsWith("crypto") ? "Cryptocurrency" : "US equity"}</span></div></div></td><td>{holding.quantity}</td><td>{money(holding.average_cost, holding.currency)}</td><td>{current === null ? <span className="muted">Unavailable</span> : money(current, holding.currency)}</td><td>{market ? money(market, holding.currency) : <span className="muted">—</span>}</td><td>{pnl === null ? <span className="muted">—</span> : <span className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}{money(pnl, holding.currency)}</span>}</td><td>{holdingRoi === null ? <span className="muted">—</span> : <span className={holdingRoi >= 0 ? "positive" : "negative"}>{holdingRoi.toFixed(2)}%</span>}</td><td><span className="freshness"><i />Price time unavailable</span></td></tr>; })}{filteredHoldings.length === 0 && <tr><td className="table-empty" colSpan={8}>No holdings match this search.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {filteredHoldings.length} of {Object.keys(selected?.holdings ?? {}).length} holdings · Cash {money(selected?.cash_balance ?? "0", selected?.currency)}</span><span>Latest price timestamp is not currently returned by the API</span></div></section>
-          <section className="card activity-card"><div className="card-heading"><div><h2>Recent transactions</h2><p>{demoMode ? "Sample activity · not sent to API" : "Portfolio transaction ledger"}</p></div><button className="button button-quiet small" onClick={() => setTradeOpen(true)}>New transaction ＋</button></div><div className="activity-list">{recentTransactions.slice(0, 4).map((tx) => <div className="activity-row" key={tx.transaction_id}><div className={`activity-icon ${tx.transaction_type.toLowerCase()}`}>{tx.transaction_type === "BUY" ? "↘" : "↗"}</div><div className="activity-main"><b>{tx.transaction_type} {symbol(tx.asset_id)}</b><span>{new Date(tx.executed_at).toLocaleString()}</span></div><span className="activity-qty">{tx.quantity} units</span><b className="activity-value">{money(Number(tx.quantity) * Number(tx.unit_price), tx.currency)}</b></div>)}{transactions.length === 0 && <div className="table-empty">No transactions recorded yet.</div>}</div></section>
-        </>}
-        <footer className="page-footer"><span>Northstar Portfolio · Financial tracking only, no real trading</span><span>Prices and analytics are informational</span></footer>
-      </div>
+  return (
+    <main className="login">
+      <Logo />
+      <form onSubmit={submit}>
+        <h1>{client && base ? "Đăng nhập" : "Kết nối danh mục"}</h1>
+        {!base && (
+          <label>
+            Địa chỉ API
+            <input name="url" type="url" placeholder="https://…/dev" required />
+          </label>
+        )}
+        {client && base ? (
+          <>
+            <label>
+              Tên đăng nhập
+              <input name="user" required autoComplete="username" />
+            </label>
+            <label>
+              Mật khẩu
+              <input
+                name="password"
+                type="password"
+                required
+                autoComplete="current-password"
+              />
+            </label>
+          </>
+        ) : (
+          <label>
+            ID token Cognito
+            <input type="password" name="token" required autoComplete="off" />
+          </label>
+        )}
+        {error && <div role="alert">{error}</div>}
+        <button className="primary" disabled={busy}>
+          {busy ? "Đang kết nối…" : "Tiếp tục"}
+        </button>
+        <button type="button" disabled={busy} onClick={preview}>
+          Xem danh mục mẫu
+        </button>
+      </form>
     </main>
-    {createOpen && <Modal title="Create portfolio" close={() => setCreateOpen(false)}><form onSubmit={createPortfolio}><label>Portfolio name<input required value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="e.g. Long term" /></label><div className="modal-note">New portfolios use USD for the current MVP.</div><button className="button button-primary modal-submit">Create portfolio</button></form></Modal>}
-    {tradeOpen && <Modal title="New simulated transaction" close={() => setTradeOpen(false)}><form onSubmit={submitTrade}><div className="segmented"><button type="button" className={tradeSide === "BUY" ? "chosen" : ""} onClick={() => setTradeSide("BUY")}>Buy</button><button type="button" className={tradeSide === "SELL" ? "chosen" : ""} onClick={() => setTradeSide("SELL")}>Sell</button></div><label>Canonical asset ID<input required pattern="(stock|crypto):[A-Z0-9._-]+" value={assetId} onChange={(e) => setAssetId(e.target.value)} /></label><div className="form-row"><label>Quantity<input required type="number" min="0.00000001" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label><label>Unit price<input required type="number" min="0.00000001" step="any" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} /></label></div><label>Fee<input type="number" min="0" step="any" value={fee} onChange={(e) => setFee(e.target.value)} /></label><div className="modal-note">This records a simulated trade in the portfolio ledger. It does not place a market order.</div><button className="button button-primary modal-submit">Record {tradeSide.toLowerCase()}</button></form></Modal>}
-  </div>;
+  );
 }
-
-function Metric({ title, value, change, icon, tone, positive }: { title: string; value: string; change: string; icon: string; tone: string; positive?: boolean }) {
-  return <article className="metric-card"><div className="metric-top"><span>{title}</span><span className={`metric-icon ${tone}`}>{icon}</span></div><strong>{value}</strong><div className="metric-bottom">{positive !== undefined && <span className={positive ? "positive" : "negative"}>{positive ? "↗" : "↘"} </span>}{change}</div></article>;
+export default function App() {
+  const [session, setSession] = useState<
+    { api: PortfolioApi; rows: Portfolio[] } | "sample" | null
+  >(import.meta.env.VITE_DEMO_MODE === "true" ? "sample" : null);
+  if (!session)
+    return <Login open={setSession} preview={() => setSession("sample")} />;
+  return (
+    <Dashboard
+      api={session === "sample" ? null : session.api}
+      initial={session === "sample" ? undefined : session.rows}
+      exit={() => setSession(null)}
+    />
+  );
 }
-
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button onClick={close} aria-label="Close">×</button></div>{children}</section></div>;
+function Dashboard({
+  api,
+  initial,
+  exit,
+}: {
+  api: PortfolioApi | null;
+  initial?: Portfolio[];
+  exit: () => void;
+}) {
+  const [rows, setRows] = useState<Portfolio[]>(api ? [] : [demoPortfolio]);
+  const [id, setId] = useState(api ? "" : demoPortfolio.portfolio_id);
+  const [details, setDetails] = useState<Details>(
+    api
+      ? {}
+      : {
+          v: demoValues,
+          t: demoTransactions,
+          p: {
+            snapshots: demoSnapshots,
+            performance: { observations: 5, metrics: null },
+          },
+        },
+  );
+  const [busy, setBusy] = useState(!!api);
+  const [error, setError] = useState("");
+  const [action, setAction] = useState<Action>();
+  const [query, setQuery] = useState("");
+  const [ledger, setLedger] = useState(false);
+  const [loaded, setLoaded] = useState(!api);
+  const [notice, setNotice] = useState("");
+  const seq = useRef(0);
+  const selected = rows.find((r) => r.portfolio_id === id);
+  async function load(preferred: string, existing?: Portfolio[]) {
+    if (!api) return;
+    const n = ++seq.current;
+    setBusy(true);
+    setError("");
+    setDetails({});
+    setLoaded(false);
+    try {
+      const list = existing ?? (await api.portfolios());
+      if (n !== seq.current) return;
+      const next =
+        list.find((r) => r.portfolio_id === preferred) ??
+        list.find((r) => Object.keys(r.holdings).length) ??
+        list[0];
+      setRows(list);
+      setId(next?.portfolio_id ?? "");
+      setLoaded(true);
+      if (!next) return;
+      const key = next.portfolio_id;
+      const [v, p, t] = await Promise.allSettled([
+        api.valuation(key),
+        api.performance(key),
+        api.transactions(key),
+      ]);
+      if (n !== seq.current) return;
+      setDetails({
+        v: v.status === "fulfilled" ? v.value : undefined,
+        p: p.status === "fulfilled" ? p.value : undefined,
+        t: t.status === "fulfilled" ? t.value : undefined,
+      });
+      const errors = [v, p, t].flatMap((r, i) =>
+        r.status === "rejected"
+          ? [
+              ["Định giá", "Hiệu suất", "Giao dịch"][i] +
+                ": " +
+                errorText(r.reason),
+            ]
+          : [],
+      );
+      setError(errors.join(" · "));
+    } catch (e) {
+      if (n === seq.current) {
+        setRows([]);
+        setId("");
+        setError(errorText(e));
+      }
+    } finally {
+      if (n === seq.current) setBusy(false);
+    }
+  }
+  useEffect(() => {
+    void load("", initial);
+    return () => {
+      seq.current++;
+    };
+  }, [api]);
+  const { v, p, t } = details;
+  const cash = selected?.cash_balance;
+  const money = (n?: number | string) => fmt(n, selected?.currency);
+  const holdings = Object.values(selected?.holdings ?? {}).filter((h) =>
+    h.asset_id.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const roi =
+    v?.unrealized_roi_percent ??
+    (v && Number(v.remaining_cost_basis) > 0
+      ? (Number(v.unrealized_pnl) * 100) / Number(v.remaining_cost_basis)
+      : undefined);
+  const times = Object.values(v?.asset_price_fetched_at ?? {}).sort();
+  function open(a: Action) {
+    setAction(a);
+    setNotice("");
+  }
+  return (
+    <>
+      <header>
+        <div className="wrap">
+          <Logo />
+          <nav>
+            {["Tổng quan", "Giao dịch"].map((title, i) => (
+              <button
+                key={title}
+                aria-pressed={ledger === !!i}
+                onClick={() => setLedger(!!i)}
+              >
+                {title}
+              </button>
+            ))}
+          </nav>
+          <button className="exit" onClick={exit}>
+            {api ? "Đăng xuất" : "Thoát bản mẫu"}
+          </button>
+        </div>
+      </header>
+      <main className="wrap">
+        <div className="toolbar">
+          <div className="picker">
+            {selected && (
+              <select
+                aria-label="Danh mục"
+                disabled={busy}
+                value={id}
+                onChange={(e) => {
+                  setQuery("");
+                  setNotice("");
+                  void load(e.target.value);
+                }}
+              >
+                {rows.map((r) => (
+                  <option key={r.portfolio_id} value={r.portfolio_id}>
+                    {displayName(r)}
+                  </option>
+                ))}
+              </select>
+            )}
+            {api && loaded && (
+              <details>
+                <summary aria-label="Quản lý danh mục">•••</summary>
+                <div>
+                  {(
+                    ["Tạo danh mục", "Đổi tên", "Xóa danh mục"] as Action[]
+                  ).map((a) => (
+                    <button
+                      disabled={busy || (!selected && a !== "Tạo danh mục")}
+                      key={a}
+                      onClick={(e) => {
+                        e.currentTarget.closest("details")!.open = false;
+                        open(a);
+                      }}
+                    >
+                      {a}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+          {api ? (
+            <div className="tools">
+              <button disabled={busy} onClick={() => void load(id)}>
+                {busy ? "Đang tải…" : "Làm mới"}
+              </button>
+              <button
+                className="primary"
+                disabled={busy || !loaded}
+                onClick={() =>
+                  open(selected ? "Ghi giao dịch" : "Tạo danh mục")
+                }
+              >
+                {selected ? "+ Ghi giao dịch" : "+ Tạo danh mục"}
+              </button>
+            </div>
+          ) : (
+            <small>Dữ liệu mẫu · Chỉ xem</small>
+          )}
+        </div>
+        {error && <div role="alert">{error}</div>}
+        {notice && <p role="status">{notice}</p>}
+        {!selected && !busy && !error && (
+          <section className="empty">
+            Bạn chưa có danh mục. Chọn “Tạo danh mục” để bắt đầu.
+          </section>
+        )}
+        {selected && !ledger && (
+          <>
+            <section className="summary">
+              <Metric
+                label="Tổng tài sản"
+                value={money(
+                  v && cash != null
+                    ? Number(v.total_asset_market_value) + Number(cash)
+                    : undefined,
+                )}
+              />
+              <Metric label="Tiền mặt" value={money(cash)} />
+              <Metric
+                label="Vốn đang đầu tư"
+                value={money(v?.remaining_cost_basis)}
+              />
+              <Metric
+                label="Lãi/lỗ chưa chốt"
+                value={money(v?.unrealized_pnl)}
+                color={tone(v?.unrealized_pnl)}
+                extra={roi != null ? Number(roi).toFixed(2) + "%" : ""}
+              />
+              <Metric
+                label="Lãi/lỗ đã chốt"
+                value={money(v?.realized_pnl)}
+                color={tone(v?.realized_pnl)}
+              />
+            </section>
+            <Charts key={id} p={p} v={v} busy={busy} money={money} />
+            <section>
+              <div className="heading">
+                <h2>Tài sản đang nắm giữ</h2>
+                <input
+                  type="search"
+                  aria-label="Tìm mã"
+                  placeholder="Tìm mã tài sản"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <div className="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      {[
+                        "Mã",
+                        "Số lượng",
+                        "Giá vốn TB",
+                        "Thị giá",
+                        "Giá trị",
+                        "Lãi/lỗ",
+                        "Tỷ suất",
+                        "Giá cập nhật",
+                      ].map((x) => (
+                        <th key={x}>{x}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {holdings.map((h) => {
+                      const a = h.asset_id,
+                        val = v?.asset_market_values[a],
+                        profit =
+                          val == null
+                            ? undefined
+                            : Number(val) - Number(h.remaining_cost_basis);
+                      return (
+                        <tr key={a}>
+                          <td>
+                            <b>{ticker(a)}</b>
+                            <small>
+                              {a.startsWith("crypto:")
+                                ? "Tiền mã hóa"
+                                : "Cổ phiếu"}
+                            </small>
+                          </td>
+                          <td>{h.quantity}</td>
+                          <td>{money(h.average_cost)}</td>
+                          <td>
+                            {money(
+                              val != null && Number(h.quantity) > 0
+                                ? Number(val) / Number(h.quantity)
+                                : undefined,
+                            )}
+                          </td>
+                          <td>{money(val)}</td>
+                          <td className={tone(profit)}>{money(profit)}</td>
+                          <td className={tone(profit)}>
+                            {profit != null &&
+                            Number(h.remaining_cost_basis) > 0
+                              ? (
+                                  (profit * 100) /
+                                  Number(h.remaining_cost_basis)
+                                ).toFixed(2) + "%"
+                              : "—"}
+                          </td>
+                          <td>{date(v?.asset_price_fetched_at?.[a])}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {!holdings.length && (
+                <p className="empty">
+                  {query ? "Không tìm thấy mã phù hợp." : "Chưa có tài sản."}
+                </p>
+              )}
+            </section>
+            {times.length > 0 && (
+              <small>
+                Giờ địa phương · Lần lấy giá gần nhất {date(times.at(-1))}
+              </small>
+            )}
+          </>
+        )}
+        {ledger && selected && (
+          <section>
+            <div className="heading">
+              <h2>Lịch sử giao dịch</h2>
+              <small>{t?.length ?? "—"} giao dịch</small>
+            </div>
+            <div className="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    {[
+                      "Thời gian",
+                      "Mã",
+                      "Loại",
+                      "Số lượng",
+                      "Đơn giá",
+                      "Phí",
+                      "Giá trị trước phí",
+                    ].map((x) => (
+                      <th key={x}>{x}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...(t ?? [])]
+                    .sort(
+                      (a, b) =>
+                        Date.parse(b.executed_at) - Date.parse(a.executed_at),
+                    )
+                    .map((x) => (
+                      <tr key={x.transaction_id}>
+                        <td>{date(x.executed_at)}</td>
+                        <td>
+                          <b>{ticker(x.asset_id)}</b>
+                        </td>
+                        <td>{x.transaction_type === "BUY" ? "Mua" : "Bán"}</td>
+                        <td>{x.quantity}</td>
+                        <td>{money(x.unit_price)}</td>
+                        <td>{money(x.fee)}</td>
+                        <td>
+                          {money(Number(x.unit_price) * Number(x.quantity))}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+            {!t?.length && (
+              <p className="empty">
+                {busy
+                  ? "Đang tải…"
+                  : t
+                    ? "Chưa có giao dịch."
+                    : "Không tải được giao dịch."}
+              </p>
+            )}
+          </section>
+        )}
+      </main>
+      {api && action && (
+        <Edit
+          api={api}
+          action={action}
+          selected={selected}
+          close={() => setAction(undefined)}
+          done={(key) => {
+            setAction(undefined);
+            setNotice("Đã lưu thay đổi.");
+            setQuery("");
+            void load(key);
+          }}
+        />
+      )}
+    </>
+  );
+}
+function Metric({
+  label,
+  value,
+  color,
+  extra,
+}: {
+  label: string;
+  value: string;
+  color?: string;
+  extra?: string;
+}) {
+  return (
+    <div>
+      <small>{label}</small>
+      <strong className={color}>{value}</strong>
+      {extra && <span className={color}>{extra}</span>}
+    </div>
+  );
+}
+function Edit({
+  api,
+  action,
+  selected,
+  close,
+  done,
+}: {
+  api: PortfolioApi;
+  action: Action;
+  selected?: Portfolio;
+  close: () => void;
+  done: (id: string) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [key] = useState(() => crypto.randomUUID());
+  useEffect(() => {
+    const d = dialog.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (saving) return;
+    const data = new FormData(e.currentTarget);
+    const get = (k: string) => String(data.get(k) ?? "").trim();
+    setSaving(true);
+    setError("");
+    try {
+      let id = selected?.portfolio_id ?? "";
+      if (action === "Tạo danh mục") {
+        id = "portfolio-" + key;
+        await api.createPortfolio({
+          portfolio_id: id,
+          name: get("name"),
+          initial_cash: get("cash"),
+          currency: "USD",
+        });
+      } else if (action === "Đổi tên")
+        await api.renamePortfolio(id, get("name"));
+      else if (action === "Xóa danh mục") {
+        await api.deletePortfolio(id);
+        id = "";
+      } else
+        await api.trade({
+          portfolio_id: id,
+          transaction_id: key,
+          transaction_type: get("side") as "BUY" | "SELL",
+          asset_id: get("asset"),
+          quantity: get("qty"),
+          unit_price: get("price"),
+          fee: get("fee"),
+          currency: selected!.currency,
+        });
+      done(id);
+    } catch (err) {
+      setError(errorText(err));
+      setSaving(false);
+    }
+  }
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={action}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!saving) close();
+      }}
+    >
+      <form onSubmit={submit}>
+        <h2>{action}</h2>
+        {action === "Xóa danh mục" ? (
+          <p>
+            Xóa “{selected && displayName(selected)}”? Bạn chỉ có thể xóa danh
+            mục trống.
+          </p>
+        ) : action === "Ghi giao dịch" ? (
+          <>
+            <small>
+              Giao dịch mô phỏng trong “{selected && displayName(selected)}” (
+              {selected?.currency})
+            </small>
+            <label>
+              Loại giao dịch
+              <select name="side">
+                <option value="BUY">Mua</option>
+                <option value="SELL">Bán</option>
+              </select>
+            </label>
+            <label>
+              Mã tài sản
+              <input
+                name="asset"
+                required
+                list="assets"
+                placeholder="stock:AAPL"
+                pattern="(stock|crypto):[A-Z0-9._\-]+"
+              />
+            </label>
+            <datalist id="assets">
+              {["stock:AAPL", "stock:TSLA", "crypto:BTC", "crypto:ETH"].map(
+                (a) => (
+                  <option key={a} value={a} />
+                ),
+              )}
+            </datalist>
+            <label>
+              Số lượng
+              <input
+                required
+                name="qty"
+                type="number"
+                step="any"
+                min="0.00000001"
+              />
+            </label>
+            <label>
+              Đơn giá
+              <input
+                required
+                name="price"
+                type="number"
+                step="any"
+                min="0.00000001"
+              />
+            </label>
+            <label>
+              Phí
+              <input
+                required
+                name="fee"
+                type="number"
+                step="any"
+                min="0"
+                defaultValue="0"
+              />
+            </label>
+          </>
+        ) : (
+          <>
+            <label>
+              Tên danh mục
+              <input
+                name="name"
+                required
+                pattern=".*\S.*"
+                defaultValue={action === "Đổi tên" ? selected?.name : ""}
+              />
+            </label>
+            {action === "Tạo danh mục" && (
+              <label>
+                Tiền mặt ban đầu (USD)
+                <input
+                  name="cash"
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  defaultValue="0"
+                />
+              </label>
+            )}
+          </>
+        )}
+        {error && <div role="alert">{error}</div>}
+        <div className="tools">
+          <button type="button" disabled={saving} onClick={close}>
+            Hủy
+          </button>
+          <button
+            disabled={saving}
+            className={action === "Xóa danh mục" ? "danger" : "primary"}
+          >
+            {saving ? "Đang lưu…" : action}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
 }

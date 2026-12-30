@@ -16,6 +16,8 @@ export interface Portfolio {
 }
 
 export interface Valuation {
+  asset_price_fetched_at?: Record<string, string>;
+  unrealized_roi_percent?: string;
   currency: string;
   asset_market_values: Record<string, string>;
   total_asset_market_value: string;
