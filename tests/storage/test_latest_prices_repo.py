@@ -1,3 +1,4 @@
+
 from copy import deepcopy
 from decimal import Decimal
 from unittest.mock import MagicMock
@@ -46,11 +47,13 @@ def _existing(valid_price, **updates):
 def _condition_attributes(condition):
     expression = condition.get_expression()
     attributes = set()
+
     for value in expression.get("values", ()):
         if hasattr(value, "name"):
             attributes.add(value.name)
         elif hasattr(value, "get_expression"):
             attributes.update(_condition_attributes(value))
+
     return attributes
 
 
@@ -59,6 +62,7 @@ def test_save_price_success(repository, mock_table, valid_price):
 
     assert result is True
     mock_table.put_item.assert_called_once()
+
     saved_item = mock_table.put_item.call_args.kwargs["Item"]
     assert saved_item["price"] == Decimal("50000.123456")
 
@@ -85,6 +89,7 @@ def test_update_when_provider_timestamp_is_newer(
         _conditional_failure(repository),
         None,
     ]
+
     valid_price["timestamp"] = "2026-12-14T10:05:00Z"
 
     assert repository.save_price_with_status(valid_price) == "updated"
@@ -98,6 +103,9 @@ def test_same_timestamp_and_quote_refreshes_only_fetched_at(
         _conditional_failure(repository),
         _conditional_failure(repository),
     ]
+    mock_table.get_item.return_value = {
+        "Item": _existing(valid_price)
+    }
 
     result = repository.save_price_with_status({
         **valid_price,
@@ -105,7 +113,9 @@ def test_same_timestamp_and_quote_refreshes_only_fetched_at(
     })
 
     assert result == "refreshed"
+
     update = mock_table.update_item.call_args.kwargs
+
     assert update["UpdateExpression"] == "SET #fetched_at = :fetched_at"
     assert update["ExpressionAttributeNames"] == {
         "#fetched_at": "fetched_at"
@@ -113,6 +123,7 @@ def test_same_timestamp_and_quote_refreshes_only_fetched_at(
     assert update["ExpressionAttributeValues"] == {
         ":fetched_at": "2026-12-14T10:02:05.000000Z"
     }
+
     assert {
         "timestamp",
         "symbol",
@@ -124,6 +135,74 @@ def test_same_timestamp_and_quote_refreshes_only_fetched_at(
     }.issubset(_condition_attributes(update["ConditionExpression"]))
 
 
+def test_same_timestamp_with_newer_twelvedata_price_is_updated(
+    repository, mock_table, valid_price
+):
+    incoming = {
+        **valid_price,
+        "source": "twelvedata",
+        "price": Decimal("343.39999"),
+        "fetched_at": "2026-12-14T10:02:05Z",
+    }
+
+    existing = _existing(
+        incoming,
+        price=Decimal("343.20"),
+        fetched_at="2026-12-14T10:01:05Z",
+    )
+
+    mock_table.put_item.side_effect = [
+        _conditional_failure(repository),
+        _conditional_failure(repository),
+    ]
+    mock_table.get_item.return_value = {"Item": existing}
+
+    result = repository.save_price_with_status(incoming)
+
+    assert result == "updated"
+
+    update = mock_table.update_item.call_args.kwargs
+
+    assert "price" in update["UpdateExpression"]
+    assert "fetched_at" in update["UpdateExpression"]
+    assert update["ExpressionAttributeValues"][":price"] == Decimal(
+        "343.39999"
+    )
+    assert (
+        update["ExpressionAttributeValues"][":fetched_at"]
+        == "2026-12-14T10:02:05.000000Z"
+    )
+
+
+def test_same_timestamp_twelvedata_price_conflicts_with_other_source(
+    repository, mock_table, valid_price
+):
+    incoming = {
+        **valid_price,
+        "source": "twelvedata",
+        "price": Decimal("343.39999"),
+        "fetched_at": "2026-12-14T10:02:05Z",
+    }
+
+    existing = _existing(
+        incoming,
+        source="kraken",
+        price=Decimal("343.20"),
+        fetched_at="2026-12-14T10:01:05Z",
+    )
+
+    mock_table.put_item.side_effect = [
+        _conditional_failure(repository),
+        _conditional_failure(repository),
+    ]
+    mock_table.get_item.return_value = {"Item": existing}
+
+    result = repository.save_price_with_status(incoming)
+
+    assert result == "conflict"
+    mock_table.update_item.assert_not_called()
+
+
 def test_older_timestamp_is_rejected_without_refresh(
     repository, mock_table, valid_price
 ):
@@ -131,13 +210,12 @@ def test_older_timestamp_is_rejected_without_refresh(
         _conditional_failure(repository),
         _conditional_failure(repository),
     ]
-    mock_table.update_item.side_effect = _conditional_failure(repository)
     mock_table.get_item.return_value = {
         "Item": _existing(valid_price, timestamp="2026-12-14T10:10:00Z")
     }
 
     assert repository.save_price_with_status(valid_price) == "skipped_older"
-    mock_table.update_item.assert_called_once()
+    mock_table.update_item.assert_not_called()
 
 
 def test_save_price_rejects_older_data(repository, mock_table, valid_price):
@@ -145,7 +223,6 @@ def test_save_price_rejects_older_data(repository, mock_table, valid_price):
         _conditional_failure(repository),
         _conditional_failure(repository),
     ]
-    mock_table.update_item.side_effect = _conditional_failure(repository)
     mock_table.get_item.return_value = {
         "Item": _existing(valid_price, timestamp="2026-12-14T10:10:00Z")
     }
@@ -157,18 +234,17 @@ def test_fetched_at_never_moves_backwards(
     repository, mock_table, valid_price
 ):
     newer_fetch = "2026-12-14T10:10:00Z"
+
     mock_table.put_item.side_effect = [
         _conditional_failure(repository),
         _conditional_failure(repository),
     ]
-    mock_table.update_item.side_effect = _conditional_failure(repository)
     mock_table.get_item.return_value = {
         "Item": _existing(valid_price, fetched_at=newer_fetch)
     }
 
     assert repository.save_price_with_status(valid_price) == "unchanged"
-    values = mock_table.update_item.call_args.kwargs["ExpressionAttributeValues"]
-    assert values[":fetched_at"] < "2026-12-14T10:10:00.000000Z"
+    mock_table.update_item.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -269,7 +345,12 @@ def test_get_price_not_found(repository, mock_table):
 
 @pytest.mark.parametrize(
     "price",
-    [Decimal("0"), Decimal("-10"), Decimal("NaN"), Decimal("Infinity")],
+    [
+        Decimal("0"),
+        Decimal("-10"),
+        Decimal("NaN"),
+        Decimal("Infinity"),
+    ],
 )
 def test_save_price_rejects_invalid_price(
     repository, mock_table, valid_price, price
