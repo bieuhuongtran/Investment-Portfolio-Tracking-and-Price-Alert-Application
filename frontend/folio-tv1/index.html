@@ -1,0 +1,122 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Folio • Portfolio TV1</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#102c38;background:#f3f6f7;font:15px/1.5 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}button,input,select{font:inherit;border:1px solid #d7e1e4;border-radius:10px;padding:11px 15px;background:white;color:inherit;min-width:0}button{font-weight:600;cursor:pointer}button:hover{filter:brightness(.95)}button:disabled{opacity:.55;cursor:wait}input:focus,select:focus{outline:2px solid #2ca78f}label{display:grid;gap:6px;font-weight:600;font-size:14px;margin:16px 0}h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-1px;line-height:1.25}h2{font-size:18px}small,.muted{color:#617780;font-size:13px}.brand{display:flex;align-items:center;gap:10px;font-size:25px;letter-spacing:-1px;font-weight:750}.logo{display:inline-flex;align-items:end;gap:3px;transform:skew(-14deg);height:29px}.logo i{width:7px;background:#51e1b8;border-radius:2px;height:40%}.logo i+i{height:70%}.logo i:last-child{height:100%}
+.row,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.primary{background:#08695c;color:white;border-color:transparent}.navy{background:#0b2936;color:white}.wrap{width:min(1190px,93%);margin:auto}nav{min-height:72px;padding:12px 0}nav button{background:transparent;color:white;border-color:#45606b;font-size:13px;padding:8px 14px}
+#gate{min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(circle at 15% 22%,#cfeae4,transparent 40%),#eef3f6}
+#box{display:grid;grid-template-columns:1.08fr 1fr;width:min(955px,100%);border-radius:27px;overflow:hidden;box-shadow:0 28px 90px #0e37491a;background:white}
+#intro{position:relative;overflow:hidden;padding:46px;background:linear-gradient(140deg,#0a2638,#0a3940)}
+#intro h1{font-size:clamp(32px,4vw,47px);margin:64px 0 16px;line-height:1.15;letter-spacing:-1.6px}
+#intro p{color:#b7d6da}#intro svg{display:block;width:126%;margin:8px -13% -54px}
+#login{padding:64px 46px;align-self:center}.tag{font-size:11px;letter-spacing:1.7px;font-weight:700;text-transform:uppercase;color:#11816e}#login h1{margin:9px 0 28px}#login button,dialog .primary{width:100%;margin:12px 0}
+main{padding:29px 0}#choose{max-width:280px}.cards{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:16px;margin:20px 0 15px}article,section,dialog{padding:23px;background:white;border:1px solid #e0e8eb;border-radius:17px;box-shadow:0 3px 6px #10324b04}article:first-child{background:linear-gradient(115deg,#0b303c,#0c5554);color:white;border:none}article:first-child small{color:#c1e6df}article b{display:block;font-size:clamp(22px,2.4vw,33px);letter-spacing:-.8px;margin:6px 0}
+#notice,.warn{padding:12px 16px;border-radius:10px;background:#fff1d6;color:#85490f;font-size:14px;margin-bottom:16px;overflow-wrap:anywhere}#notice.good,.buy{color:#05624e;background:#dcf6ec}
+.split{display:grid;grid-template-columns:1fr 2fr;gap:16px;margin-bottom:16px}section{min-width:0}.chart{display:flex;align-items:center;gap:22px;margin-top:19px;flex-wrap:wrap}.ring{width:115px;aspect-ratio:1;border-radius:50%;display:grid;place-items:center}.ring b{background:white;width:84px;line-height:84px;text-align:center;border-radius:50%}
+.dot{display:inline-block;width:10px;height:10px;border-radius:4px;margin-right:7px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;margin-top:15px;white-space:nowrap;text-align:right}td,th{padding:12px 10px;border-bottom:1px solid #e7edef}th{font-size:12px;color:#627987;background:#f6f9fa}td:first-child,th:first-child{text-align:left}tr:last-child td{border:none}.buy,.sell{padding:4px 9px;font-size:12px;border-radius:6px;font-weight:bold}.sell{background:#ffebe6;color:#ab462e}.foot{margin:24px 0;color:#647882;font-size:13px}dialog{width:min(420px,94%);color:inherit}dialog::backdrop{background:#001f2d80}#flash{color:#a53d24;margin:8px 0}#tabs button{padding:6px 11px;font-size:13px}.active{background:#143c48;color:white}
+@media(max-width:850px){.split,#box{grid-template-columns:1fr}#intro{padding:23px}#intro h1,#intro p,#intro svg{display:none}#login{padding:30px}article,section{padding:16px}.cards{grid-template-columns:1fr 1fr}.cards article:first-child{grid-column:1/-1}nav small{display:none}}
+@media(max-width:480px){.cards{grid-template-columns:1fr;gap:8px}#choose{width:100%}nav .brand{font-size:20px}.wrap{width:94%}button{padding:9px}}
+</style>
+<div id="gate"><div id="box"><div class="navy" id="intro"><div class="brand"><span class="logo"><i></i><i></i><i></i></span>Folio</div>
+<h1>Danh mục đầu tư<br><span style="color:#60e3bc">của bạn.</span></h1><p>Theo dõi tài sản, giao dịch và lãi lỗ<br>trong một màn hình.</p>
+<svg viewBox="0 0 500 185" aria-hidden="true"><defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#58e7bb" stop-opacity=".38"/><stop offset="1" stop-color="#58e7bb" stop-opacity="0"/></linearGradient><pattern id="g" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 32V0H32" fill="none" stroke="#7dbab7" opacity=".23"/></pattern></defs><path fill="url(#g)" d="M0 0h500v185H0z"/><path d="M0 154L90 111 130 124 185 76 235 102 276 95 320 54 370 69 432 23 500 8V185H0" fill="url(#a)" stroke="#60e3bc" stroke-width="3"/><circle cx="432" cy="23" r="7" fill="white" stroke="#29c698" stroke-width="4"/></svg></div>
+<form id="login"><div class="tag">AWS Academy · TV1</div><h1>Đăng nhập</h1><label>Tên người dùng<input name="user" value="portfolio-demo" autocomplete="username" required></label><label>Mật khẩu Cognito<input type="password" name="password" autocomplete="current-password" required placeholder="Nhập mật khẩu"></label><div id="flash" role="alert"></div><button class="primary">Vào danh mục →</button><small>Amazon Cognito · us-east-1<br>Môi trường dev · Chỉ ghi giao dịch mô phỏng</small></form></div></div>
+<div id="app" hidden><header class="navy"><nav class="wrap"><div class="brand"></div><div class="row"><small style="color:#b6e8db">AWS · us-east-1 · DEV</small><span id="who"></span><button id="out">Đăng xuất</button></div></nav></header>
+<main class="wrap"><div class="row"><div><div class="tag">Tổng quan danh mục</div><h1 id="title">Đang tải…</h1></div><div class="row"><select id="choose" aria-label="Danh mục"></select><button id="reload">↻ Tải lại</button><button id="new">+ Danh mục</button><button id="trade" class="primary">+ Giao dịch</button></div></div>
+<div class="cards"><article><small>Tiền mặt khả dụng</small><b id="cash">—</b><small id="code"></small></article><article><small>Tổng giá trị danh mục</small><b id="total">—</b><small>Tiền mặt + giá trị thị trường</small></article><article><small>Tổng lãi / lỗ</small><b id="pnl">—</b><small id="real">Đã thực hiện + chưa thực hiện</small></article></div>
+<div id="notice" role="status"></div><div class="split"><section><h2>Phân bổ theo giá vốn</h2><div id="chart" class="chart"></div></section><section><div class="row"><h2>Tài sản nắm giữ</h2><small>USD</small></div><div class="scroll" id="positions"></div></section></div>
+<section><div class="row"><h2>Lịch sử</h2><div id="tabs"><button class="active" id="ledger">Giao dịch</button> <button id="snap">Snapshot</button></div></div><div class="scroll" id="history"></div></section>
+<div class="row foot"><span>Trần Biểu Hương · 24110234 · TV1 Portfolio</span><span id="stamp"></span></div></main></div>
+<dialog id="modal"><form id="edit"><div class="row"><h2 id="heading"></h2><button type="button" id="close">Đóng</button></div><div id="fields"></div><small>Thao tác này ghi dữ liệu vào AWS dev.</small><div id="problem" role="alert"></div><button class="primary" id="submit">Xác nhận</button></form></dialog>
+<script>
+const $=id=>document.getElementById(id), txt=(id,v)=>$(id).textContent=v
+document.querySelector('nav .brand').innerHTML=document.querySelector('#intro .brand').innerHTML
+const money=x=>x==null?'—':Number(x).toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2})
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const date=x=>x?new Date(x).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):'—'
+let token='',id='',seq=0,historySeq=0,mode='transactions',editing=false
+async function request(path,data={}){
+ const r=await fetch('/'+path,{method:'POST',headers:{'Content-Type':'application/json',Authorization:token},body:JSON.stringify(data)})
+ const body=await r.json()
+ if(!r.ok){
+ if(r.status===401&&token)location.reload()
+ throw Error('HTTP '+r.status+' · '+(body.error||body.message||'Không nhận được phản hồi'))
+ }
+ return body
+}
+function table(head,rows,empty){
+ return rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>':'<p class="muted" style="padding:20px 0">'+esc(empty)+'</p>'
+}
+$('login').onsubmit=async e=>{
+ e.preventDefault();let b=e.target.querySelector('button');b.disabled=true;txt('flash','Đang xác thực…')
+ const data=Object.fromEntries(new FormData(e.target));e.target.password.value=''
+ try{token=(await request('login',data)).token;txt('who',data.user);$('gate').hidden=true;$('app').hidden=false;load()}
+ catch(err){txt('flash',err.message)}finally{b.disabled=false}
+}
+$('out').onclick=()=>location.reload()
+$('reload').onclick=()=>load()
+$('choose').onchange=e=>load(e.target.value)
+function allocation(a){
+ let parts=[['Tiền mặt',+a.cash_balance],...Object.entries(a.holdings).map(([k,v])=>[k.split(':').pop(),+v.remaining_cost_basis])]
+ const sum=parts.reduce((s,p)=>s+p[1],0),colors=['#12665d','#59d7ac','#5479d7','#eab24c','#9a83d9']
+ let angle=0,legend='',arcs=[]
+ parts.forEach(([k,n],i)=>{let c=colors[i%5],end=angle+(sum?360*n/sum:0)
+ arcs.push(c+' '+angle+'deg '+end+'deg');angle=end
+ legend+='<div><span class="dot" style="background:'+c+'"></span>'+esc(k)+' · '+money(n)+'</div>'})
+ $('chart').innerHTML='<div class="ring"><b>USD</b></div><div class="muted">'+legend+'</div>'
+ document.querySelector('.ring').style.background=sum?'conic-gradient('+arcs.join(',')+')':'#eee'
+}
+async function load(target=id){
+ let n=++seq;historySeq++;id='';$('trade').disabled=true;$('choose').disabled=true
+ for(let k of ['title','cash','total','pnl','real','code','chart','positions','history','stamp'])txt(k,'')
+ for(let k of ['cash','total','pnl'])txt(k,'—')
+ $('notice').className='';txt('notice','Đang đọc dữ liệu AWS…')
+ try{
+ let list=await request('list');if(n!==seq)return
+ $('choose').replaceChildren(...list.map(p=>new Option(p.name,p.portfolio_id)))
+ if(!list.length){txt('title','Danh mục đầu tiên');txt('notice','Chọn + Danh mục để bắt đầu.');return}
+ let a=list.find(x=>x.portfolio_id===target)||list[0]
+ id=a.portfolio_id;$('choose').value=id;$('choose').disabled=false;$('trade').disabled=false
+ txt('title',a.name);txt('cash',money(a.cash_balance));txt('code',id+' · Phiên bản '+a.version)
+ allocation(a);historyLoad()
+ function holdings(v){$('positions').innerHTML=table(['Tài sản','Số lượng','Giá vốn TB','Tổng vốn','Thị giá / đơn vị'],Object.entries(a.holdings).map(([k,h])=>[esc(k),esc(h.quantity),money(h.average_cost),money(h.remaining_cost_basis),v?.asset_market_values?.[k]!=null&&+h.quantity?money(+v.asset_market_values[k]/+h.quantity):'—']),'Chưa có tài sản.')}
+ holdings();txt('stamp','Lần đọc danh mục · '+date(Date.now())+' GMT+7')
+ try{
+ let v=await request('pnl',{id});if(n!==seq)return
+ holdings(v);txt('total',money(+a.cash_balance + +v.total_asset_market_value));txt('pnl',money(v.total_pnl))
+ txt('real','Đã thực hiện '+money(v.realized_pnl)+' · Tạm tính '+money(v.unrealized_pnl))
+ $('notice').className='good';txt('notice','Định giá thành công · HTTP 200   '+Object.entries(v.asset_price_fetched_at||{}).map(([k,t])=>k+' · '+date(t)).join(' | '))
+ }catch(err){if(n!==seq)return
+ txt('notice',/stale/i.test(err.message)?'Giá đã quá hạn · HTTP 503. Chờ PriceCollector cập nhật rồi nhấn Tải lại. Giá trị thị trường và P&L tạm ẩn.':'Chưa thể định giá · '+err.message)}
+ }catch(err){if(n===seq){txt('title','Chưa tải được danh mục');txt('notice',err.message)}}
+}
+async function historyLoad(){
+ const n=++historySeq,s=mode==='performance'
+ $('snap').className=s?'active':'';$('ledger').className=s?'':'active'
+ if(!id)return
+ txt('history','Đang tải…')
+ try{let data=await request(mode,{id});if(n!==historySeq)return
+ $('history').innerHTML=s?table(['Thời điểm (GMT+7)','Chi tiết từ API'],data.snapshots.map(x=>[esc(date(x.timestamp)),esc(JSON.stringify(x,(k,v)=>k==='owner_id'?undefined:v))]),'Chưa có snapshot. Kiểm tra lịch chụp và độ mới của giá.'):
+ table(['Tài sản','Loại','Số lượng','Đơn giá','Phí','Thời điểm (GMT+7)','Mã giao dịch'],data.sort((a,b)=>Date.parse(b.executed_at)-Date.parse(a.executed_at)).map(t=>[esc(t.asset_id),'<span class="'+(t.transaction_type==='BUY'?'buy':'sell')+'">'+esc(t.transaction_type)+'</span>',esc(t.quantity),money(t.unit_price),money(t.fee),esc(date(t.executed_at)),esc(t.transaction_id)]),'Chưa có giao dịch.')
+ }catch(err){if(n===historySeq)txt('history',err.message)}
+}
+$('snap').onclick=()=>{mode='performance';historyLoad()};$('ledger').onclick=()=>{mode='transactions';historyLoad()}
+function openForm(trade){
+ let num=(key,label,min,def)=>'<label>'+label+'<input type="number" step="any" required min="'+min+'" name="'+key+'" value="'+def+'"></label>'
+ txt('heading',trade?'Ghi giao dịch mô phỏng':'Tạo danh mục USD');txt('problem','')
+ $('fields').innerHTML=trade?'<label>Loại<select name="transaction_type"><option value="BUY">BUY · Mua</option><option value="SELL">SELL · Bán</option></select></label><label>Tài sản<select name="asset_id"><option>stock:AAPL</option><option>stock:TSLA</option><option>crypto:BTC</option><option>crypto:ETH</option></select></label>'+num('quantity','Số lượng','0.00000001',1)+num('unit_price','Đơn giá (USD)','0.00000001','')+num('fee','Phí (USD)',0,0):'<label>Tên danh mục<input name="name" required maxlength="64" pattern=".*\\S.*"></label>'+num('initial_cash','Vốn ban đầu (USD)',0,10000)
+ let dest=trade?id:'demo-'+crypto.randomUUID().slice(0,12),key=crypto.randomUUID()
+ $('modal').showModal()
+ $('edit').onsubmit=async e=>{
+ e.preventDefault();if(editing)return
+ editing=true;$('submit').disabled=true;$('close').disabled=true;txt('problem','Đang ghi…')
+ let data=Object.fromEntries(new FormData(e.target));data.portfolio_id=dest
+ if(trade)data.transaction_id=key;else data.currency='USD'
+ try{await request(trade?'trade':'create',data);$('modal').close();mode='transactions';await load(dest)
+ if(id!==dest)txt('notice','AWS đã nhận yêu cầu. Bấm Tải lại để cập nhật danh mục.')}
+ catch(err){txt('problem',err.message+' · Kiểm tra lịch sử trước khi thử lại.')}
+ finally{editing=false;$('submit').disabled=false;$('close').disabled=false}
+ }
+}
+$('modal').oncancel=e=>{if(editing)e.preventDefault()}
+$('trade').onclick=()=>openForm(true);$('new').onclick=()=>openForm(false);$('close').onclick=()=>$('modal').close()
+</script></html>
