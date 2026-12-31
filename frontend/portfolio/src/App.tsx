@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import { Modal } from "./Modal";
+import { MarketAlerts } from "./MarketAlerts";
 import { Doughnut, Line } from "react-chartjs-2";
 import {
   ArcElement, CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale,
@@ -50,6 +52,8 @@ export default function App() {
   const [valuation, setValuation] = useState<Valuation | null>(demoMode ? demoValues : null);
   const [performance, setPerformance] = useState<PerformanceResponse | null>(demoMode ? { snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } } : null);
   const [transactions, setTransactions] = useState<Transaction[]>(demoMode ? demoTransactions : []);
+  const [view, setView] = useState<"overview" | "alerts">(window.location.hash === "#alerts" ? "alerts" : "overview");
+  const [connectCount, setConnectCount] = useState(0);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -62,6 +66,13 @@ export default function App() {
   const [quantity, setQuantity] = useState("");
   const [unitPrice, setUnitPrice] = useState("");
   const [fee, setFee] = useState("0");
+
+  const showView = (next: "overview" | "alerts") => { setView(next); window.location.hash = next; };
+  useEffect(() => {
+    const sync = () => setView(window.location.hash === "#alerts" ? "alerts" : "overview");
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
 
   const api = useMemo(() => new PortfolioApi(apiUrl, token), [apiUrl, token]);
   const selected = portfolios.find((portfolio) => portfolio.portfolio_id === selectedId);
@@ -184,15 +195,17 @@ export default function App() {
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark">N</div><span>northstar<span className="brand-dot">.</span></span></div>
       <div className="workspace-label">WORKSPACE</div>
-      <nav><a className="nav-item active"><span className="nav-icon">◫</span> Overview</a><a className="nav-item"><span className="nav-icon">▤</span> Portfolios</a><a className="nav-item"><span className="nav-icon">⌁</span> Analytics</a></nav>
+      <nav><button className={`nav-item${view === "overview" ? " active" : ""}`} onClick={() => showView("overview")} aria-label="Overview"><span className="nav-icon">◫</span> Overview</button><button className={`nav-item${view === "alerts" ? " active" : ""}`} onClick={() => showView("alerts")} aria-label="Prices and alerts"><span className="nav-icon">◉</span> Prices &amp; alerts</button><a className="nav-item"><span className="nav-icon">▤</span> Portfolios</a><a className="nav-item"><span className="nav-icon">⌁</span> Analytics</a></nav>
       <div className="sidebar-bottom"><div className="help-card"><div className="help-icon">?</div><div><strong>Need a hand?</strong><span>Visit the help center</span></div><span className="arrow">↗</span></div><div className="profile"><div className="avatar">HB</div><div className="profile-copy"><strong>Hương Biểu</strong><span>Personal workspace</span></div><button className="dots" aria-label="Profile menu">···</button></div></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <b>Portfolio overview</b></div><div className="top-actions"><span className="market-status"><i className={valuation ? "ready" : "waiting"} /> Market data <b>{demoMode ? "Sample" : valuation ? "Eligible" : "Not connected"}</b></span><button className="icon-button" aria-label="Notifications">♧<i className="notification-dot" /></button><div className="top-avatar">HB</div></div></header>
+      <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <b>{view === "alerts" ? "Prices & alerts" : "Portfolio overview"}</b></div><div className="top-actions"><span className="market-status"><i className={valuation ? "ready" : "waiting"} /> Market data <b>{demoMode ? "Sample" : valuation ? "Eligible" : "Not connected"}</b></span><button className="icon-button" aria-label="Notifications">♧<i className="notification-dot" /></button><div className="top-avatar">HB</div></div></header>
       <div className="page-wrap">
-        <div className="page-heading"><div><div className="eyebrow">{nowLabel}</div><h1>Good morning, Hương <span>✦</span></h1><p>Here’s what’s happening with your investments today.</p></div><div className="heading-actions"><button className="button button-quiet" onClick={toggleDemoMode}>{demoMode ? "Demo mode · On" : "Demo mode · Off"}</button><button className="button button-primary" onClick={() => setTradeOpen(true)} disabled={!selected}>＋ New transaction</button></div></div>
+        {view === "overview" && <div className="page-heading"><div><div className="eyebrow">{nowLabel}</div><h1>Good morning, Hương <span>✦</span></h1><p>Here’s what’s happening with your investments today.</p></div><div className="heading-actions"><button className="button button-quiet" onClick={toggleDemoMode}>{demoMode ? "Demo mode · On" : "Demo mode · Off"}</button><button className="button button-primary" onClick={() => setTradeOpen(true)} disabled={!selected}>＋ New transaction</button></div></div>}
         {demoMode && <div className="demo-banner"><span>◈</span><div><b>Demo workspace</b><span>Illustrative sample values only. They are not live prices or investment results.</span></div><button onClick={() => setDemoMode(false)}>Switch to API</button></div>}
-        {!demoMode && <div className="connection-panel"><div><b>Connect your portfolio API</b><span>Use your deployed API URL and a short-lived Cognito access token. The token stays in this tab only.</span></div><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api-id.execute-api.us-east-1.amazonaws.com/dev" aria-label="API base URL"/><input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Cognito bearer token" aria-label="Cognito bearer token"/><button className="button button-primary" onClick={() => void refresh()}>Connect</button></div>}
+        {!demoMode && <div className="connection-panel"><div><b>Connect your portfolio API</b><span>Use your deployed API URL and a short-lived Cognito access token. The token stays in this tab only.</span></div><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api-id.execute-api.us-east-1.amazonaws.com/dev" aria-label="API base URL"/><input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Cognito bearer token" aria-label="Cognito bearer token"/><button className="button button-primary" onClick={() => { setConnectCount((count) => count + 1); void refresh(); }}>Connect</button></div>}
+        <div hidden={view !== "alerts"}><MarketAlerts demoMode={demoMode} apiUrl={import.meta.env.VITE_ALERTS_API_URL || apiUrl} token={token} connectCount={connectCount} /></div>
+        {view === "overview" && <>
         {error && <div className="alert alert-error"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
         {notice && <div className="alert alert-success"><span>✓</span>{notice}<button onClick={() => setNotice("")}>×</button></div>}
         <section className="portfolio-toolbar"><div className="portfolio-picker"><div className="portfolio-avatar">{selected?.name.slice(0, 1) ?? "—"}</div><div className="select-copy"><span>ACTIVE PORTFOLIO</span><select value={selectedId} onChange={(e) => { setSelectedId(e.target.value); if (demoMode) { const isSample = e.target.value === demoPortfolio.portfolio_id; setValuation(isSample ? demoValues : null); setPerformance(isSample ? { snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } } : null); setTransactions(isSample ? demoTransactions : []); } }} aria-label="Active portfolio">{portfolios.length === 0 && <option value="">No portfolios yet</option>}{portfolios.map((item) => <option key={item.portfolio_id} value={item.portfolio_id}>{item.name}</option>)}</select></div><button className="dots toolbar-dots" aria-label="Portfolio actions" onClick={() => void renamePortfolio()}>···</button></div><div className="toolbar-right"><span className="last-updated">{valuation ? "Prices eligible · quote time unavailable" : "No eligible valuation"}</span><button className="button button-outline" onClick={() => setCreateOpen(true)}>＋ Add portfolio</button><button className="button button-outline" onClick={() => void deletePortfolio()} disabled={!selected}>Delete</button></div></section>
@@ -212,6 +225,7 @@ export default function App() {
           <section className="card holdings-card"><div className="card-heading holdings-heading"><div><h2>Holdings</h2><p>Your currently open positions <span className="count-pill">{filteredHoldings.length}</span></p></div><div className="table-actions"><label className="search"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search assets" /></label><button className="button button-outline small" onClick={() => setTradeOpen(true)}>＋ Trade</button></div></div><div className="table-scroll"><table><thead><tr><th>ASSET</th><th>QUANTITY</th><th>AVG. COST</th><th>PRICE</th><th>MARKET VALUE</th><th>UNREALIZED P&L</th><th>ROI</th><th>LAST UPDATED</th></tr></thead><tbody>{filteredHoldings.map((holding) => { const market = valuesByAsset[holding.asset_id]; const current = market ? Number(market) / Number(holding.quantity) : null; const pnl = market ? Number(market) - Number(holding.remaining_cost_basis) : null; const holdingRoi = Number(holding.remaining_cost_basis) > 0 && pnl !== null ? pnl / Number(holding.remaining_cost_basis) * 100 : null; return <tr key={holding.asset_id}><td><div className="asset-cell"><div className={`asset-icon ${holding.asset_id.startsWith("crypto") ? "crypto" : "stock"}`}>{symbol(holding.asset_id).slice(0, 1)}</div><div><b>{symbol(holding.asset_id)}</b><span>{holding.asset_id.startsWith("crypto") ? "Cryptocurrency" : "US equity"}</span></div></div></td><td>{holding.quantity}</td><td>{money(holding.average_cost, holding.currency)}</td><td>{current === null ? <span className="muted">Unavailable</span> : money(current, holding.currency)}</td><td>{market ? money(market, holding.currency) : <span className="muted">—</span>}</td><td>{pnl === null ? <span className="muted">—</span> : <span className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}{money(pnl, holding.currency)}</span>}</td><td>{holdingRoi === null ? <span className="muted">—</span> : <span className={holdingRoi >= 0 ? "positive" : "negative"}>{holdingRoi.toFixed(2)}%</span>}</td><td><span className="freshness"><i />Price time unavailable</span></td></tr>; })}{filteredHoldings.length === 0 && <tr><td className="table-empty" colSpan={8}>No holdings match this search.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {filteredHoldings.length} of {Object.keys(selected?.holdings ?? {}).length} holdings · Cash {money(selected?.cash_balance ?? "0", selected?.currency)}</span><span>Latest price timestamp is not currently returned by the API</span></div></section>
           <section className="card activity-card"><div className="card-heading"><div><h2>Recent transactions</h2><p>{demoMode ? "Sample activity · not sent to API" : "Portfolio transaction ledger"}</p></div><button className="button button-quiet small" onClick={() => setTradeOpen(true)}>New transaction ＋</button></div><div className="activity-list">{recentTransactions.slice(0, 4).map((tx) => <div className="activity-row" key={tx.transaction_id}><div className={`activity-icon ${tx.transaction_type.toLowerCase()}`}>{tx.transaction_type === "BUY" ? "↘" : "↗"}</div><div className="activity-main"><b>{tx.transaction_type} {symbol(tx.asset_id)}</b><span>{new Date(tx.executed_at).toLocaleString()}</span></div><span className="activity-qty">{tx.quantity} units</span><b className="activity-value">{money(Number(tx.quantity) * Number(tx.unit_price), tx.currency)}</b></div>)}{transactions.length === 0 && <div className="table-empty">No transactions recorded yet.</div>}</div></section>
         </>}
+        </>}
         <footer className="page-footer"><span>Northstar Portfolio · Financial tracking only, no real trading</span><span>Prices and analytics are informational</span></footer>
       </div>
     </main>
@@ -222,8 +236,4 @@ export default function App() {
 
 function Metric({ title, value, change, icon, tone, positive }: { title: string; value: string; change: string; icon: string; tone: string; positive?: boolean }) {
   return <article className="metric-card"><div className="metric-top"><span>{title}</span><span className={`metric-icon ${tone}`}>{icon}</span></div><strong>{value}</strong><div className="metric-bottom">{positive !== undefined && <span className={positive ? "positive" : "negative"}>{positive ? "↗" : "↘"} </span>}{change}</div></article>;
-}
-
-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button onClick={close} aria-label="Close">×</button></div>{children}</section></div>;
 }

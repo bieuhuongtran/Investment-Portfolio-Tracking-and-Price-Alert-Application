@@ -1,0 +1,627 @@
+diff --git a/backend/alerts/api.py b/backend/alerts/api.py
+new file mode 100644
+index 0000000..50982d1
+--- /dev/null
++++ b/backend/alerts/api.py
+@@ -0,0 +1,213 @@
++"""API Gateway Lambda cho phần TV2 (docs/contracts/API_CONTRACT.md).
++
++Chỉ là lớp HTTP: ghi/đọc qua các repository sẵn có của TV2.
++"""
++import json
++import logging
++import os
++import uuid
++from datetime import datetime, timedelta, timezone
++from decimal import Decimal, InvalidOperation
++from urllib.parse import unquote
++
++import boto3
++from boto3.dynamodb.conditions import Attr
++
++from backend.alerts.alert_history_repo import AlertHistoryRepository
++from backend.alerts.alert_rules_repo import AlertRulesRepository
++from backend.market_data.freshness_validator import MarketDataFreshness
++from backend.storage.latest_prices_repo import LatestPricesRepository
++
++logger = logging.getLogger(__name__)
++
++ASSETS = {"stock:AAPL": ("AAPL", "stock"), "stock:TSLA": ("TSLA", "stock"),
++          "crypto:BTC": ("BTC", "crypto"), "crypto:ETH": ("ETH", "crypto")}
++OPERATORS = {"GT", "GTE", "LT", "LTE"}
++ALERT_TYPES = {"ONE_TIME", "REPEATING"}
++HISTORY_FIELDS = ("alert_id", "event_id", "asset_id", "asset_symbol", "operator", "price",
++                  "threshold", "currency", "triggered_at", "notification_status", "attempts")
++
++
++class HttpError(Exception):
++    def __init__(self, status, message):
++        super().__init__(message)
++        self.status = status
++
++
++def _asset(value):
++    asset_id = unquote(value or "")
++    if asset_id not in ASSETS:
++        raise HttpError(400, "Unsupported asset")
++    return asset_id
++
++
++def _scan_owner(table, owner):
++    kwargs, rows = {"FilterExpression": Attr("owner_id").eq(owner)}, []
++    while True:
++        page = table.scan(**kwargs)
++        rows.extend(page.get("Items", []))
++        if not page.get("LastEvaluatedKey"):
++            return rows
++        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
++
++
++def get_price(prices, asset_id):
++    symbol, kind = ASSETS[asset_id]
++    base = {"asset_id": asset_id, "symbol": symbol, "asset_type": kind}
++    try:
++        quote = prices.get_price(asset_id)
++        if quote is None:
++            return {**base, "state": "missing"}
++        # Cùng ngưỡng với AlertEngine: kiểm tra cả fetched_at và timestamp.
++        fresh = all(MarketDataFreshness.evaluate(kind, quote[field])["is_fresh"]
++                    for field in ("fetched_at", "timestamp"))
++    except ValueError:
++        return {**base, "state": "invalid"}
++    return {**base, "price": quote["price"], "timestamp": quote["timestamp"],
++            "fetched_at": quote["fetched_at"], "state": "fresh" if fresh else "stale"}
++
++
++def get_history(s3, bucket, asset_id):
++    today = datetime.now(timezone.utc)
++    # Mỗi lần collector chạy ghi một file, nên chỉ liệt kê theo từng ngày.
++    for back in range(7):
++        prefix = f"price-history/{asset_id}/{today - timedelta(days=back):%Y/%m/%d}/"
++        keys = [item["Key"]
++                for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix)
++                for item in page.get("Contents", [])]
++        if keys:
++            body = json.loads(s3.get_object(Bucket=bucket, Key=max(keys))["Body"].read())
++            points = sorted(({"timestamp": c["timestamp"], "close": str(c["close"])}
++                             for c in body["candles"]), key=lambda p: p["timestamp"])
++            return {"stored_at": body.get("stored_at"), "points": points[-30:]}
++    return {"stored_at": None, "points": []}
++
++
++def _rule_fields(body):
++    try:
++        threshold = Decimal(str(body["threshold"]))
++        cooldown = int(str(body.get("cooldown_seconds", 0)))
++    except (KeyError, InvalidOperation, ValueError):
++        raise HttpError(400, "Invalid threshold or cooldown") from None
++    if not threshold.is_finite() or not Decimal("0.00000001") <= threshold <= Decimal("1000000000"):
++        raise HttpError(400, "Threshold must be above 0 and at most 1,000,000,000")
++    if not 0 <= cooldown <= 604800:
++        raise HttpError(400, "Cooldown must be between 0 and 604800 seconds")
++    if body.get("operator") not in OPERATORS or body.get("alert_type") not in ALERT_TYPES:
++        raise HttpError(400, "Invalid operator or alert type")
++    return {"operator": body["operator"], "alert_type": body["alert_type"],
++            "threshold": threshold, "cooldown_seconds": cooldown}
++
++
++def create_alert(rules, owner, body):
++    asset_id = _asset(body.get("asset_id"))
++    try:
++        alert_id = str(uuid.UUID(body["alert_id"]))  # client gửi sẵn để thử lại không bị trùng
++    except (KeyError, ValueError, TypeError, AttributeError):
++        raise HttpError(400, "alert_id must be a UUID") from None
++    symbol, kind = ASSETS[asset_id]
++    item = {"alert_id": alert_id, "owner_id": owner, "asset_id": asset_id, "asset_symbol": symbol,
++            "asset_type": kind, "currency": "USD", "enabled": True, "status": "ACTIVE",
++            "condition_met": False, "last_triggered_at": None, **_rule_fields(body)}
++    if not rules.create_rule(item):
++        raise HttpError(409, "This alert already exists")
++    return rules.get_rule(alert_id)
++
++
++def _owned_rule(rules, owner, alert_id):
++    rule = rules.get_rule(alert_id)
++    if not rule or rule.get("owner_id") != owner or rule.get("status") == "DELETED":
++        raise HttpError(404, "Alert not found")
++    return rule
++
++
++def change_alert(rules, owner, alert_id, body):
++    _owned_rule(rules, owner, alert_id)
++    action = body.get("action")
++    if action == "pause":
++        updates = {"enabled": False, "status": "DISABLED"}
++    elif action == "resume":
++        updates = {"enabled": True, "status": "ACTIVE", "condition_met": False}
++    elif action == "edit":
++        updates = {**_rule_fields(body), "condition_met": False}
++    else:
++        raise HttpError(400, "Invalid action")
++    updated = rules.update_rule(alert_id, owner, updates, _version(body.get("version")))
++    if updated is None:
++        raise HttpError(409, "The alert changed. Reload and try again")
++    return updated
++
++
++def _version(value):
++    try:
++        version = int(str(value))
++    except ValueError:
++        raise HttpError(400, "Invalid version") from None
++    if version < 1:
++        raise HttpError(400, "Invalid version")
++    return version
++
++
++def route(event, rules, history, prices, s3, bucket):
++    claims = ((event.get("requestContext") or {}).get("authorizer") or {}).get("claims") or {}
++    owner = claims.get("sub")
++    if not owner:
++        raise HttpError(401, "Missing identity")
++    method, resource = event.get("httpMethod"), event.get("resource")
++    params = event.get("pathParameters") or {}
++    body = {}
++    if method in ("POST", "PATCH"):
++        try:
++            body = json.loads(event.get("body") or "")
++        except ValueError:
++            raise HttpError(400, "Body must be JSON") from None
++        if not isinstance(body, dict):
++            raise HttpError(400, "Body must be a JSON object")
++
++    if method == "GET" and resource == "/prices/{symbol}":
++        return 200, get_price(prices, _asset(params.get("symbol")))
++    if method == "GET" and resource == "/prices/{symbol}/history":
++        return 200, get_history(s3, bucket, _asset(params.get("symbol")))
++    if method == "GET" and resource == "/alerts":
++        rows = [r for r in _scan_owner(rules.table, owner) if r.get("status") != "DELETED"]
++        return 200, sorted(rows, key=lambda r: r.get("created_at", ""), reverse=True)
++    if method == "GET" and resource == "/alerts/history":
++        rows = sorted(_scan_owner(history.table, owner),
++                      key=lambda r: r.get("triggered_at", ""), reverse=True)[:100]
++        return 200, [{k: r[k] for k in HISTORY_FIELDS if k in r} for r in rows]
++    if method == "POST" and resource == "/alerts":
++        return 201, create_alert(rules, owner, body)
++    if method == "PATCH" and resource == "/alerts/{id}":
++        return 200, change_alert(rules, owner, params.get("id"), body)
++    if method == "DELETE" and resource == "/alerts/{id}":
++        _owned_rule(rules, owner, params.get("id"))
++        version = _version((event.get("queryStringParameters") or {}).get("version"))
++        if rules.delete_rule(params.get("id"), owner, version) is None:
++            raise HttpError(409, "The alert changed. Reload and try again")
++        return 204, None
++    raise HttpError(404, "Route not found")
++
++
++def lambda_handler(event, context):
++    try:
++        db = boto3.resource("dynamodb")
++        status, result = route(
++            event,
++            AlertRulesRepository(db.Table(os.environ["ALERT_RULES_TABLE"])),
++            AlertHistoryRepository(db.Table(os.environ["ALERT_HISTORY_TABLE"])),
++            LatestPricesRepository(db.Table(os.environ["LATEST_PRICES_TABLE"])),
++            boto3.client("s3"),
++            os.environ["PRICE_HISTORY_BUCKET"],
++        )
++    except HttpError as exc:
++        status, result = exc.status, {"error": str(exc)}
++    except Exception:
++        logger.exception("TV2 API request failed")
++        status, result = 500, {"error": "Internal error"}
++    return {
++        "statusCode": status,
++        "headers": {"Content-Type": "application/json", "Cache-Control": "no-store",
++                    "Access-Control-Allow-Origin": os.getenv("CORS_ALLOW_ORIGIN", "")},
++        "body": "" if result is None else json.dumps(
++            result, default=lambda v: str(v) if isinstance(v, Decimal) else None),
++    }
+diff --git a/frontend/portfolio/src/App.tsx b/frontend/portfolio/src/App.tsx
+index e3d8c2a..a3c2699 100644
+--- a/frontend/portfolio/src/App.tsx
++++ b/frontend/portfolio/src/App.tsx
+@@ -1,5 +1,7 @@
+ import { useCallback, useEffect, useMemo, useState } from "react";
+ import type { FormEvent, ReactNode } from "react";
++import { Modal } from "./Modal";
++import { MarketAlerts } from "./MarketAlerts";
+ import { Doughnut, Line } from "react-chartjs-2";
+ import {
+   ArcElement, CategoryScale, Chart as ChartJS, Filler, Legend, LinearScale,
+@@ -50,6 +52,8 @@ export default function App() {
+   const [valuation, setValuation] = useState<Valuation | null>(demoMode ? demoValues : null);
+   const [performance, setPerformance] = useState<PerformanceResponse | null>(demoMode ? { snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } } : null);
+   const [transactions, setTransactions] = useState<Transaction[]>(demoMode ? demoTransactions : []);
++  const [view, setView] = useState<"overview" | "alerts">(window.location.hash === "#alerts" ? "alerts" : "overview");
++  const [connectCount, setConnectCount] = useState(0);
+   const [query, setQuery] = useState("");
+   const [notice, setNotice] = useState("");
+   const [error, setError] = useState("");
+@@ -63,6 +67,13 @@ export default function App() {
+   const [unitPrice, setUnitPrice] = useState("");
+   const [fee, setFee] = useState("0");
+ 
++  const showView = (next: "overview" | "alerts") => { setView(next); window.location.hash = next; };
++  useEffect(() => {
++    const sync = () => setView(window.location.hash === "#alerts" ? "alerts" : "overview");
++    window.addEventListener("hashchange", sync);
++    return () => window.removeEventListener("hashchange", sync);
++  }, []);
++
+   const api = useMemo(() => new PortfolioApi(apiUrl, token), [apiUrl, token]);
+   const selected = portfolios.find((portfolio) => portfolio.portfolio_id === selectedId);
+   const nowLabel = new Date().toLocaleDateString("en-US", {
+@@ -184,15 +195,17 @@ export default function App() {
+     <aside className="sidebar">
+       <div className="brand"><div className="brand-mark">N</div><span>northstar<span className="brand-dot">.</span></span></div>
+       <div className="workspace-label">WORKSPACE</div>
+-      <nav><a className="nav-item active"><span className="nav-icon">◫</span> Overview</a><a className="nav-item"><span className="nav-icon">▤</span> Portfolios</a><a className="nav-item"><span className="nav-icon">⌁</span> Analytics</a></nav>
++      <nav><button className={`nav-item${view === "overview" ? " active" : ""}`} onClick={() => showView("overview")} aria-label="Overview"><span className="nav-icon">◫</span> Overview</button><button className={`nav-item${view === "alerts" ? " active" : ""}`} onClick={() => showView("alerts")} aria-label="Prices and alerts"><span className="nav-icon">◉</span> Prices &amp; alerts</button><a className="nav-item"><span className="nav-icon">▤</span> Portfolios</a><a className="nav-item"><span className="nav-icon">⌁</span> Analytics</a></nav>
+       <div className="sidebar-bottom"><div className="help-card"><div className="help-icon">?</div><div><strong>Need a hand?</strong><span>Visit the help center</span></div><span className="arrow">↗</span></div><div className="profile"><div className="avatar">HB</div><div className="profile-copy"><strong>Hương Biểu</strong><span>Personal workspace</span></div><button className="dots" aria-label="Profile menu">···</button></div></div>
+     </aside>
+     <main className="main-content">
+-      <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <b>Portfolio overview</b></div><div className="top-actions"><span className="market-status"><i className={valuation ? "ready" : "waiting"} /> Market data <b>{demoMode ? "Sample" : valuation ? "Eligible" : "Not connected"}</b></span><button className="icon-button" aria-label="Notifications">♧<i className="notification-dot" /></button><div className="top-avatar">HB</div></div></header>
++      <header className="topbar"><div className="breadcrumbs">Workspace <span>/</span> <b>{view === "alerts" ? "Prices & alerts" : "Portfolio overview"}</b></div><div className="top-actions"><span className="market-status"><i className={valuation ? "ready" : "waiting"} /> Market data <b>{demoMode ? "Sample" : valuation ? "Eligible" : "Not connected"}</b></span><button className="icon-button" aria-label="Notifications">♧<i className="notification-dot" /></button><div className="top-avatar">HB</div></div></header>
+       <div className="page-wrap">
+-        <div className="page-heading"><div><div className="eyebrow">{nowLabel}</div><h1>Good morning, Hương <span>✦</span></h1><p>Here’s what’s happening with your investments today.</p></div><div className="heading-actions"><button className="button button-quiet" onClick={toggleDemoMode}>{demoMode ? "Demo mode · On" : "Demo mode · Off"}</button><button className="button button-primary" onClick={() => setTradeOpen(true)} disabled={!selected}>＋ New transaction</button></div></div>
++        {view === "overview" && <div className="page-heading"><div><div className="eyebrow">{nowLabel}</div><h1>Good morning, Hương <span>✦</span></h1><p>Here’s what’s happening with your investments today.</p></div><div className="heading-actions"><button className="button button-quiet" onClick={toggleDemoMode}>{demoMode ? "Demo mode · On" : "Demo mode · Off"}</button><button className="button button-primary" onClick={() => setTradeOpen(true)} disabled={!selected}>＋ New transaction</button></div></div>}
+         {demoMode && <div className="demo-banner"><span>◈</span><div><b>Demo workspace</b><span>Illustrative sample values only. They are not live prices or investment results.</span></div><button onClick={() => setDemoMode(false)}>Switch to API</button></div>}
+-        {!demoMode && <div className="connection-panel"><div><b>Connect your portfolio API</b><span>Use your deployed API URL and a short-lived Cognito access token. The token stays in this tab only.</span></div><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api-id.execute-api.us-east-1.amazonaws.com/dev" aria-label="API base URL"/><input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Cognito bearer token" aria-label="Cognito bearer token"/><button className="button button-primary" onClick={() => void refresh()}>Connect</button></div>}
++        {!demoMode && <div className="connection-panel"><div><b>Connect your portfolio API</b><span>Use your deployed API URL and a short-lived Cognito access token. The token stays in this tab only.</span></div><input value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api-id.execute-api.us-east-1.amazonaws.com/dev" aria-label="API base URL"/><input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Cognito bearer token" aria-label="Cognito bearer token"/><button className="button button-primary" onClick={() => { setConnectCount((count) => count + 1); void refresh(); }}>Connect</button></div>}
++        <div hidden={view !== "alerts"}><MarketAlerts demoMode={demoMode} apiUrl={import.meta.env.VITE_ALERTS_API_URL || apiUrl} token={token} connectCount={connectCount} /></div>
++        {view === "overview" && <>
+         {error && <div className="alert alert-error"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
+         {notice && <div className="alert alert-success"><span>✓</span>{notice}<button onClick={() => setNotice("")}>×</button></div>}
+         <section className="portfolio-toolbar"><div className="portfolio-picker"><div className="portfolio-avatar">{selected?.name.slice(0, 1) ?? "—"}</div><div className="select-copy"><span>ACTIVE PORTFOLIO</span><select value={selectedId} onChange={(e) => { setSelectedId(e.target.value); if (demoMode) { const isSample = e.target.value === demoPortfolio.portfolio_id; setValuation(isSample ? demoValues : null); setPerformance(isSample ? { snapshots: demoSnapshots, performance: { observations: 5, metrics: { total_return: 0.146 } } } : null); setTransactions(isSample ? demoTransactions : []); } }} aria-label="Active portfolio">{portfolios.length === 0 && <option value="">No portfolios yet</option>}{portfolios.map((item) => <option key={item.portfolio_id} value={item.portfolio_id}>{item.name}</option>)}</select></div><button className="dots toolbar-dots" aria-label="Portfolio actions" onClick={() => void renamePortfolio()}>···</button></div><div className="toolbar-right"><span className="last-updated">{valuation ? "Prices eligible · quote time unavailable" : "No eligible valuation"}</span><button className="button button-outline" onClick={() => setCreateOpen(true)}>＋ Add portfolio</button><button className="button button-outline" onClick={() => void deletePortfolio()} disabled={!selected}>Delete</button></div></section>
+@@ -212,6 +225,7 @@ export default function App() {
+           <section className="card holdings-card"><div className="card-heading holdings-heading"><div><h2>Holdings</h2><p>Your currently open positions <span className="count-pill">{filteredHoldings.length}</span></p></div><div className="table-actions"><label className="search"><span>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search assets" /></label><button className="button button-outline small" onClick={() => setTradeOpen(true)}>＋ Trade</button></div></div><div className="table-scroll"><table><thead><tr><th>ASSET</th><th>QUANTITY</th><th>AVG. COST</th><th>PRICE</th><th>MARKET VALUE</th><th>UNREALIZED P&L</th><th>ROI</th><th>LAST UPDATED</th></tr></thead><tbody>{filteredHoldings.map((holding) => { const market = valuesByAsset[holding.asset_id]; const current = market ? Number(market) / Number(holding.quantity) : null; const pnl = market ? Number(market) - Number(holding.remaining_cost_basis) : null; const holdingRoi = Number(holding.remaining_cost_basis) > 0 && pnl !== null ? pnl / Number(holding.remaining_cost_basis) * 100 : null; return <tr key={holding.asset_id}><td><div className="asset-cell"><div className={`asset-icon ${holding.asset_id.startsWith("crypto") ? "crypto" : "stock"}`}>{symbol(holding.asset_id).slice(0, 1)}</div><div><b>{symbol(holding.asset_id)}</b><span>{holding.asset_id.startsWith("crypto") ? "Cryptocurrency" : "US equity"}</span></div></div></td><td>{holding.quantity}</td><td>{money(holding.average_cost, holding.currency)}</td><td>{current === null ? <span className="muted">Unavailable</span> : money(current, holding.currency)}</td><td>{market ? money(market, holding.currency) : <span className="muted">—</span>}</td><td>{pnl === null ? <span className="muted">—</span> : <span className={pnl >= 0 ? "positive" : "negative"}>{pnl >= 0 ? "+" : ""}{money(pnl, holding.currency)}</span>}</td><td>{holdingRoi === null ? <span className="muted">—</span> : <span className={holdingRoi >= 0 ? "positive" : "negative"}>{holdingRoi.toFixed(2)}%</span>}</td><td><span className="freshness"><i />Price time unavailable</span></td></tr>; })}{filteredHoldings.length === 0 && <tr><td className="table-empty" colSpan={8}>No holdings match this search.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {filteredHoldings.length} of {Object.keys(selected?.holdings ?? {}).length} holdings · Cash {money(selected?.cash_balance ?? "0", selected?.currency)}</span><span>Latest price timestamp is not currently returned by the API</span></div></section>
+           <section className="card activity-card"><div className="card-heading"><div><h2>Recent transactions</h2><p>{demoMode ? "Sample activity · not sent to API" : "Portfolio transaction ledger"}</p></div><button className="button button-quiet small" onClick={() => setTradeOpen(true)}>New transaction ＋</button></div><div className="activity-list">{recentTransactions.slice(0, 4).map((tx) => <div className="activity-row" key={tx.transaction_id}><div className={`activity-icon ${tx.transaction_type.toLowerCase()}`}>{tx.transaction_type === "BUY" ? "↘" : "↗"}</div><div className="activity-main"><b>{tx.transaction_type} {symbol(tx.asset_id)}</b><span>{new Date(tx.executed_at).toLocaleString()}</span></div><span className="activity-qty">{tx.quantity} units</span><b className="activity-value">{money(Number(tx.quantity) * Number(tx.unit_price), tx.currency)}</b></div>)}{transactions.length === 0 && <div className="table-empty">No transactions recorded yet.</div>}</div></section>
+         </>}
++        </>}
+         <footer className="page-footer"><span>Northstar Portfolio · Financial tracking only, no real trading</span><span>Prices and analytics are informational</span></footer>
+       </div>
+     </main>
+@@ -223,7 +237,3 @@ export default function App() {
+ function Metric({ title, value, change, icon, tone, positive }: { title: string; value: string; change: string; icon: string; tone: string; positive?: boolean }) {
+   return <article className="metric-card"><div className="metric-top"><span>{title}</span><span className={`metric-icon ${tone}`}>{icon}</span></div><strong>{value}</strong><div className="metric-bottom">{positive !== undefined && <span className={positive ? "positive" : "negative"}>{positive ? "↗" : "↘"} </span>}{change}</div></article>;
+ }
+-
+-function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button onClick={close} aria-label="Close">×</button></div>{children}</section></div>;
+-}
+diff --git a/frontend/portfolio/src/MarketAlerts.tsx b/frontend/portfolio/src/MarketAlerts.tsx
+new file mode 100644
+index 0000000..5499031
+--- /dev/null
++++ b/frontend/portfolio/src/MarketAlerts.tsx
+@@ -0,0 +1,150 @@
++import { useCallback, useEffect, useMemo, useState } from "react";
++import type { FormEvent } from "react";
++import { Line } from "react-chartjs-2";
++import { Modal } from "./Modal";
++import { MarketApi } from "./marketApi";
++import type { AlertEvent, AlertInput, AlertRule, PriceHistory, Quote } from "./marketApi";
++
++const ASSETS: Record<string, string> = {
++  "stock:AAPL": "Apple · AAPL", "stock:TSLA": "Tesla · TSLA",
++  "crypto:BTC": "Bitcoin · BTC", "crypto:ETH": "Ethereum · ETH",
++};
++const SIGN = { GT: ">", GTE: "≥", LT: "<", LTE: "≤" };
++const STATE = { fresh: "Fresh", stale: "Stale", missing: "No price", invalid: "Invalid data" };
++const STATUS: Record<string, string> = { ACTIVE: "Active", TRIGGERED: "Triggered", DISABLED: "Paused", ERROR: "Error" };
++const SENT: Record<string, string> = { SENT: "Sent", PENDING: "Pending", FAILED: "Failed" };
++
++const money = (value?: string) => value === undefined ? "—" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
++const when = (value?: string | null) => value ? new Date(value).toLocaleString() : "—";
++
++const demoQuotes: Quote[] = [["stock:AAPL", "195.00"], ["stock:TSLA", "248.50"], ["crypto:BTC", "68000"], ["crypto:ETH", "3400"]]
++  .map(([asset_id, price]) => ({ asset_id, price, state: "fresh" }));
++const demoHistory = (assetId: string): PriceHistory => {
++  const last = Number(demoQuotes.find((quote) => quote.asset_id === assetId)?.price);
++  return { stored_at: null, points: Array.from({ length: 30 }, (_, day) => ({
++    timestamp: new Date(Date.UTC(2026, 11, day + 1)).toISOString(),
++    close: (last * (0.9 + day / 290 + Math.sin(day / 2) / 60)).toFixed(2),
++  })) };
++};
++const demoRules: AlertRule[] = [{ alert_id: "demo-alert", asset_id: "crypto:BTC", operator: "GTE", threshold: "70000", alert_type: "ONE_TIME", cooldown_seconds: "300", status: "ACTIVE", enabled: true, version: "1", last_triggered_at: null }];
++const demoEvents: AlertEvent[] = [{ event_id: "demo-event", asset_id: "stock:AAPL", operator: "GTE", threshold: "190", price: "191.20", triggered_at: "2026-12-18T15:00:00Z", notification_status: "SENT" }];
++
++type Editor = { rule?: AlertRule; id: string; value: AlertInput };
++
++export function MarketAlerts({ demoMode, apiUrl, token, connectCount }: { demoMode: boolean; apiUrl: string; token: string; connectCount: number }) {
++  const api = useMemo(() => new MarketApi(apiUrl, token), [apiUrl, token]);
++  const connected = demoMode || Boolean(apiUrl && token);
++  const [asset, setAsset] = useState("crypto:BTC");
++  const [quotes, setQuotes] = useState<Quote[]>([]);
++  const [history, setHistory] = useState<PriceHistory | null>(null);
++  const [rules, setRules] = useState<AlertRule[]>([]);
++  const [events, setEvents] = useState<AlertEvent[]>([]);
++  const [editor, setEditor] = useState<Editor | null>(null);
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [loaded, setLoaded] = useState(false);
++  const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : "Request failed");
++
++  const reload = useCallback(async () => {
++    setError(""); setEditor(null);
++    if (demoMode) { setQuotes(demoQuotes); setRules(demoRules); setEvents(demoEvents); setLoaded(true); return; }
++    setLoaded(false); setQuotes([]); setRules([]); setEvents([]);
++    if (!apiUrl || !token) return;
++    setBusy(true);
++    try {
++      const [nextQuotes, nextRules, nextEvents] = await Promise.all([
++        Promise.all(Object.keys(ASSETS).map((id) => api.price(id))), api.alerts(), api.events(),
++      ]);
++      setQuotes(nextQuotes); setRules(nextRules); setEvents(nextEvents); setLoaded(true);
++    } catch (cause) { fail(cause); } finally { setBusy(false); }
++  }, [api, apiUrl, token, demoMode]);
++
++  // Chỉ tự tải khi đổi chế độ hoặc bấm Connect, không tải theo từng ký tự gõ vào ô token.
++  useEffect(() => { void reload(); }, [demoMode, connectCount]);
++
++  useEffect(() => {
++    let current = true;
++    setHistory(demoMode ? demoHistory(asset) : null);
++    if (!demoMode && apiUrl && token && quotes.length) {
++      api.history(asset).then((next) => { if (current) setHistory(next); }).catch((cause) => { if (current) fail(cause); });
++    }
++    return () => { current = false; };
++  }, [api, apiUrl, token, demoMode, asset, quotes]);
++
++  const open = (rule?: AlertRule) => setEditor({ rule, id: rule?.alert_id ?? crypto.randomUUID(), value: rule
++    ? { asset_id: rule.asset_id, operator: rule.operator, alert_type: rule.alert_type, threshold: rule.threshold, cooldown_seconds: rule.cooldown_seconds }
++    : { asset_id: asset, operator: "GTE", alert_type: "ONE_TIME", threshold: quotes.find((quote) => quote.asset_id === asset)?.price ?? "", cooldown_seconds: "300" } });
++  const set = (patch: Partial<AlertInput>) => setEditor((previous) => previous && { ...previous, value: { ...previous.value, ...patch } });
++
++  async function save(event: FormEvent) {
++    event.preventDefault(); if (!editor) return;
++    const { rule, id, value } = editor;
++    setError(""); setBusy(true);
++    try {
++      if (demoMode) {
++        setRules((rows) => rule
++          ? rows.map((row) => row.alert_id === id ? { ...row, ...value } : row)
++          : [{ ...value, alert_id: id, status: "ACTIVE", enabled: true, version: "1", last_triggered_at: null }, ...rows]);
++      } else {
++        if (rule) await api.change(id, { ...value, action: "edit", version: rule.version });
++        else await api.create({ ...value, alert_id: id });
++        setRules(await api.alerts());
++      }
++      setEditor(null);
++    } catch (cause) { fail(cause); } finally { setBusy(false); }
++  }
++
++  async function act(rule: AlertRule, action: "pause" | "resume" | "delete") {
++    if (action === "delete" && !window.confirm(`Delete the ${ASSETS[rule.asset_id]} alert?`)) return;
++    setError(""); setBusy(true);
++    try {
++      if (demoMode) {
++        setRules((rows) => action === "delete" ? rows.filter((row) => row.alert_id !== rule.alert_id)
++          : rows.map((row) => row.alert_id === rule.alert_id ? { ...row, enabled: action === "resume", status: action === "resume" ? "ACTIVE" : "DISABLED" } : row));
++      } else {
++        if (action === "delete") await api.remove(rule.alert_id, rule.version);
++        else await api.change(rule.alert_id, { action, version: rule.version });
++        setRules(await api.alerts());
++      }
++    } catch (cause) { fail(cause); } finally { setBusy(false); }
++  }
++
++  return <>
++    <div className="page-heading"><div><h1>Prices &amp; alerts</h1><p>Latest market prices and the price alerts you have set.</p></div>
++      <div className="heading-actions"><button className="button button-outline" onClick={() => void reload()} disabled={!connected || busy}>Refresh</button><button className="button button-primary" onClick={() => open()} disabled={!loaded || busy}>＋ New alert</button></div></div>
++    {error && !editor && <div className="alert alert-error"><b>Something needs attention</b><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
++    {busy && <div className="loading-line"><i /> Loading market data…</div>}
++    {!loaded && !busy && <div className="empty-state"><h2>Connect to see prices</h2><p>Enter the API URL and token above, then press Refresh. Or turn on demo mode from Overview.</p></div>}
++    {loaded && <>
++      <div className="quote-grid">{quotes.map((quote) => <button key={quote.asset_id} className={`metric-card quote${quote.asset_id === asset ? " chosen" : ""}`} aria-pressed={quote.asset_id === asset} onClick={() => setAsset(quote.asset_id)}>
++        <span>{ASSETS[quote.asset_id]}</span><strong>{money(quote.price)}</strong><span className={`tag ${quote.state}`}>{demoMode ? "Sample" : STATE[quote.state]}</span><small>{quote.fetched_at ? `Updated ${when(quote.fetched_at)}` : ""}</small></button>)}</div>
++
++      <section className="card market-card"><div className="card-heading"><div><h2>Daily close · {ASSETS[asset]}</h2><p>{demoMode ? "Illustrative sample series" : history?.stored_at ? `Saved ${when(history.stored_at)}` : "From saved price history"}</p></div></div>
++        <div className="chart-area">{history && history.points.length >= 2
++          ? <Line data={{ labels: history.points.map((point) => new Date(point.timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })), datasets: [{ data: history.points.map((point) => Number(point.close)), borderColor: "#4778eb", borderWidth: 2.5, pointRadius: 0, pointHitRadius: 8, tension: 0.25 }] }} options={{ maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: (item) => money(String(item.parsed.y)) } } }, scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 6 } } } }} />
++          : <div className="chart-empty">{history ? "No price history in the last 7 days." : "Price history is not loaded yet."}</div>}</div></section>
++
++      <section className="card market-card"><div className="card-heading"><div><h2>Your alerts</h2><p>An alert fires when the price first meets its condition. Stock alerts are saved, but the current scheduled check does not fire them yet.</p></div></div>
++        <div className="table-scroll"><table><thead><tr><th>ASSET</th><th>CONDITION</th><th>TYPE</th><th>STATUS</th><th>LAST TRIGGERED</th><th>ACTIONS</th></tr></thead><tbody>
++          {rules.map((rule) => <tr key={rule.alert_id}><td>{ASSETS[rule.asset_id] ?? rule.asset_id}</td><td>Price {SIGN[rule.operator]} {money(rule.threshold)}</td><td>{rule.alert_type === "ONE_TIME" ? "Once" : `Repeats, ${rule.cooldown_seconds}s cooldown`}</td><td>{STATUS[rule.status] ?? rule.status}</td><td>{when(rule.last_triggered_at)}</td>
++            <td className="row-actions"><button className="button button-outline small" disabled={busy} onClick={() => open(rule)}>Edit</button><button className="button button-outline small" disabled={busy} onClick={() => void act(rule, rule.enabled ? "pause" : "resume")}>{rule.enabled ? "Pause" : "Turn on"}</button><button className="button button-outline small" disabled={busy} onClick={() => void act(rule, "delete")}>Delete</button></td></tr>)}
++          {rules.length === 0 && <tr><td className="table-empty" colSpan={6}>No alerts yet. Choose “New alert” to add one.</td></tr>}
++        </tbody></table></div></section>
++
++      <section className="card market-card"><div className="card-heading"><div><h2>Alert history</h2><p>Times an alert has fired</p></div></div>
++        <div className="table-scroll"><table><thead><tr><th>ASSET</th><th>CONDITION</th><th>PRICE</th><th>TRIGGERED</th><th>NOTIFICATION</th></tr></thead><tbody>
++          {events.map((item) => <tr key={item.event_id}><td>{ASSETS[item.asset_id] ?? item.asset_id}</td><td>Price {SIGN[item.operator]} {money(item.threshold)}</td><td>{money(item.price)}</td><td>{when(item.triggered_at)}</td><td>{SENT[item.notification_status] ?? item.notification_status}</td></tr>)}
++          {events.length === 0 && <tr><td className="table-empty" colSpan={5}>No alert has fired yet.</td></tr>}
++        </tbody></table></div></section>
++    </>}
++    {editor && <Modal title={editor.rule ? "Edit alert" : "New price alert"} close={() => { setEditor(null); setError(""); }}><form onSubmit={save}>
++      <label>Asset<select disabled={Boolean(editor.rule)} value={editor.value.asset_id} onChange={(e) => set({ asset_id: e.target.value })}>{Object.entries(ASSETS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
++      <label>Condition<select value={editor.value.operator} onChange={(e) => set({ operator: e.target.value as AlertInput["operator"] })}><option value="GTE">At or above (≥)</option><option value="GT">Above (&gt;)</option><option value="LTE">At or below (≤)</option><option value="LT">Below (&lt;)</option></select></label>
++      <label>Threshold (USD)<input required type="number" min="0.00000001" step="any" value={editor.value.threshold} onChange={(e) => set({ threshold: e.target.value })} /></label>
++      <label>Type<select value={editor.value.alert_type} onChange={(e) => set({ alert_type: e.target.value as AlertInput["alert_type"] })}><option value="ONE_TIME">Once</option><option value="REPEATING">Repeating</option></select></label>
++      {editor.value.alert_type === "REPEATING" && <label>Cooldown (seconds)<input required type="number" min="0" max="604800" step="1" value={editor.value.cooldown_seconds} onChange={(e) => set({ cooldown_seconds: e.target.value })} /></label>}
++      {error && <div className="alert alert-error">{error}</div>}
++      <button className="button button-primary modal-submit" disabled={busy}>{editor.rule ? "Save changes" : "Create alert"}</button>
++    </form></Modal>}
++  </>;
++}
+diff --git a/frontend/portfolio/src/Modal.tsx b/frontend/portfolio/src/Modal.tsx
+new file mode 100644
+index 0000000..666f2ff
+--- /dev/null
++++ b/frontend/portfolio/src/Modal.tsx
+@@ -0,0 +1,5 @@
++import type { ReactNode } from "react";
++
++export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
++  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}><section className="modal" role="dialog" aria-modal="true" aria-label={title}><div className="modal-header"><h2>{title}</h2><button onClick={close} aria-label="Close">×</button></div>{children}</section></div>;
++}
+diff --git a/frontend/portfolio/src/marketApi.ts b/frontend/portfolio/src/marketApi.ts
+new file mode 100644
+index 0000000..77b4724
+--- /dev/null
++++ b/frontend/portfolio/src/marketApi.ts
+@@ -0,0 +1,62 @@
++export type Operator = "GT" | "GTE" | "LT" | "LTE";
++export type AlertType = "ONE_TIME" | "REPEATING";
++
++export interface Quote {
++  asset_id: string;
++  state: "fresh" | "stale" | "missing" | "invalid";
++  price?: string;
++  fetched_at?: string;
++}
++export interface PriceHistory { stored_at: string | null; points: { timestamp: string; close: string }[] }
++export interface AlertInput {
++  asset_id: string;
++  operator: Operator;
++  alert_type: AlertType;
++  threshold: string;
++  cooldown_seconds: string;
++}
++export interface AlertRule extends AlertInput {
++  alert_id: string;
++  status: string;
++  enabled: boolean;
++  version: string;
++  last_triggered_at: string | null;
++}
++export interface AlertEvent {
++  event_id: string;
++  asset_id: string;
++  operator: Operator;
++  price: string;
++  threshold: string;
++  triggered_at: string;
++  notification_status: string;
++}
++
++export class MarketApi {
++  constructor(private baseUrl: string, private token: string) {}
++
++  private async request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
++    const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}${path}`, {
++      method,
++      headers: { Authorization: `Bearer ${this.token}`, "Content-Type": "application/json" },
++      body: body === undefined ? undefined : JSON.stringify(body),
++    });
++    if (!response.ok) {
++      const error = await response.json().catch(() => ({}));
++      throw new Error(error.error ?? error.message ?? `Request failed (${response.status})`);
++    }
++    return (response.status === 204 ? undefined : response.json()) as Promise<T>;
++  }
++
++  price(assetId: string) { return this.request<Quote>(`/prices/${encodeURIComponent(assetId)}`); }
++  history(assetId: string) { return this.request<PriceHistory>(`/prices/${encodeURIComponent(assetId)}/history`); }
++  alerts() { return this.request<AlertRule[]>("/alerts"); }
++  events() { return this.request<AlertEvent[]>("/alerts/history"); }
++  create(value: AlertInput & { alert_id: string }) { return this.request<AlertRule>("/alerts", "POST", value); }
++  change(id: string, value: Record<string, string>) {
++    return this.request<AlertRule>(`/alerts/${encodeURIComponent(id)}`, "PATCH", value);
++  }
++  remove(id: string, version: string) {
++    return this.request<void>(`/alerts/${encodeURIComponent(id)}?version=${encodeURIComponent(version)}`, "DELETE");
++  }
++}
+diff --git a/frontend/portfolio/src/styles.css b/frontend/portfolio/src/styles.css
+index 90217b6..95511f1 100644
+--- a/frontend/portfolio/src/styles.css
++++ b/frontend/portfolio/src/styles.css
+@@ -2,3 +2,11 @@
+ :root{font-family:'DM Sans',sans-serif;color:#202b3d;background:#f5f7fb;font-synthesis:none;text-rendering:optimizeLegibility;font-optical-sizing:auto;font-weight:400}*{box-sizing:border-box}body{margin:0;min-width:320px}button,input,select{font:inherit}button{cursor:pointer}button:disabled{opacity:.48;cursor:not-allowed}.app-shell{min-height:100vh}.sidebar{width:244px;background:#fff;border-right:1px solid #e9edf3;position:fixed;inset:0 auto 0 0;display:flex;flex-direction:column;padding:27px 16px 18px;z-index:4}.brand{display:flex;align-items:center;gap:10px;padding:0 9px;font:800 20px Manrope,sans-serif;letter-spacing:-.8px;color:#1f2d45}.brand-mark{width:28px;height:28px;border-radius:9px;background:#4778eb;color:#fff;display:grid;place-items:center;font:800 15px Manrope;box-shadow:0 5px 12px #4778eb55}.brand-dot{color:#4778eb}.workspace-label{font-size:10px;letter-spacing:1.3px;color:#a2aabb;font-weight:700;padding:42px 11px 11px}.sidebar nav{display:grid;gap:4px}.nav-item{display:flex;align-items:center;gap:12px;padding:11px 12px;color:#7b8597;text-decoration:none;border-radius:8px;font-size:13px;font-weight:600}.nav-item.active{background:#eef3ff;color:#386be2}.nav-icon{font-size:18px;width:20px;text-align:center}.sidebar-bottom{margin-top:auto}.help-card{margin:0 3px 17px;padding:13px 11px;background:#f6f8fc;border:1px solid #edf0f6;border-radius:10px;display:flex;align-items:center;gap:9px}.help-icon{width:24px;height:24px;border-radius:50%;background:#e6edff;color:#4778eb;display:grid;place-items:center;font-size:12px;font-weight:700}.help-card strong,.help-card span{display:block}.help-card strong{font-size:11px}.help-card div:nth-child(2) span{font-size:10px;color:#929bad;margin-top:3px}.help-card .arrow{margin-left:auto;color:#8792a4}.profile{border-top:1px solid #eef0f4;padding:16px 3px 0;display:flex;align-items:center;gap:9px}.avatar,.top-avatar{width:31px;height:31px;border-radius:50%;background:#f4dccd;color:#995c43;display:grid;place-items:center;font-size:10px;font-weight:700}.profile-copy{flex:1}.profile-copy strong,.profile-copy span{display:block}.profile-copy strong{font-size:11px}.profile-copy span{font-size:10px;color:#99a1b0;margin-top:3px}.dots{border:0;background:transparent;color:#8d97a8;font-size:20px;letter-spacing:2px;padding:2px 7px}.main-content{margin-left:244px;min-height:100vh}.topbar{height:65px;background:rgba(255,255,255,.9);border-bottom:1px solid #e9edf3;display:flex;align-items:center;justify-content:space-between;padding:0 38px}.breadcrumbs{font-size:11px;color:#9aa3b2}.breadcrumbs span{padding:0 8px;color:#ccd1da}.breadcrumbs b{color:#465167;font-weight:600}.top-actions{display:flex;align-items:center;gap:20px}.market-status{font-size:10px;color:#8993a4;display:flex;align-items:center;gap:7px}.market-status i,.freshness i{width:6px;height:6px;border-radius:50%;background:#26b58e;display:inline-block}.market-status b{color:#4a566a;font-weight:600}.icon-button{position:relative;border:0;background:none;color:#707c90;font-size:18px}.notification-dot{position:absolute;width:5px;height:5px;background:#ed7c7c;border-radius:50%;top:3px;right:2px}.top-avatar{width:28px;height:28px}.page-wrap{max-width:1480px;margin:0 auto;padding:31px 38px 26px}.page-heading{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:22px}.eyebrow{font-size:9px;letter-spacing:1.25px;color:#9da6b6;font-weight:700;margin-bottom:10px}.page-heading h1{font:700 24px Manrope,sans-serif;letter-spacing:-.7px;margin:0;color:#202c40}.page-heading h1 span{font-size:16px;color:#eeb858;vertical-align:4px}.page-heading p{margin:7px 0 0;color:#8993a4;font-size:12px}.heading-actions,.toolbar-right{display:flex;align-items:center;gap:9px}.button{border-radius:7px;padding:9px 13px;font-size:11px;font-weight:600;transition:.15s;border:1px solid transparent}.button-primary{background:#4778eb;color:#fff;box-shadow:0 3px 8px #4778eb2e}.button-primary:hover{background:#3769dc}.button-quiet{background:transparent;color:#68748a}.button-outline{background:#fff;border-color:#e4e8ef;color:#59657a}.button-outline:hover{border-color:#bfcbe0;background:#fafbfe}.button.small{padding:7px 10px;font-size:10px}.demo-banner{display:flex;align-items:center;gap:12px;background:#fff9ed;border:1px solid #f5e6c8;border-radius:9px;padding:11px 14px;margin-bottom:16px;color:#8e6b2e}.demo-banner>span{font-size:19px;color:#dbad54}.demo-banner div{flex:1}.demo-banner b,.demo-banner div span{display:block}.demo-banner b{font-size:11px}.demo-banner div span{font-size:10px;color:#a18c65;margin-top:3px}.demo-banner button{border:0;background:none;color:#926c2e;font-size:10px;font-weight:700}.connection-panel{display:grid;grid-template-columns:minmax(220px,1fr) minmax(220px,1fr) minmax(180px,1fr) auto;gap:9px;align-items:center;background:#fff;border:1px solid #e7ebf1;border-radius:10px;padding:13px;margin-bottom:16px}.connection-panel>div b,.connection-panel>div span{display:block}.connection-panel>div b{font-size:11px}.connection-panel>div span{font-size:9px;color:#8b95a6;margin-top:4px;line-height:1.4}.connection-panel input{width:100%;border:1px solid #e4e8ef;padding:9px 10px;border-radius:6px;font-size:10px;outline:none}.connection-panel input:focus{border-color:#7899ef}.alert{display:flex;align-items:center;gap:9px;border-radius:8px;padding:10px 12px;font-size:11px;margin-bottom:14px}.alert button{margin-left:auto;border:0;background:none;font-size:17px;color:inherit}.alert-error{background:#fff0ef;color:#b74b47;border:1px solid #f6d6d3}.alert-error span{font-size:10px}.alert-success{background:#edf9f4;color:#218968;border:1px solid #cceee0}.portfolio-toolbar{background:#fff;border:1px solid #e9edf3;border-radius:10px;min-height:64px;padding:10px 13px;display:flex;justify-content:space-between;align-items:center;margin-bottom:15px}.portfolio-picker{display:flex;align-items:center;gap:10px}.portfolio-avatar{width:34px;height:34px;border-radius:9px;background:#edf2ff;color:#4778eb;display:grid;place-items:center;font:700 15px Manrope}.select-copy>span{display:block;color:#a2aaba;font-size:8px;font-weight:700;letter-spacing:.8px;margin-bottom:2px}.select-copy select{border:0;background:transparent;color:#334058;font-weight:700;font-size:12px;outline:none;min-width:150px}.toolbar-dots{margin-left:5px}.toolbar-right{font-size:9px;color:#a2aaba}.last-updated{margin-right:6px}.metric-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:13px;margin-bottom:15px}.metric-card,.card{background:#fff;border:1px solid #e9edf3;border-radius:10px}.metric-card{padding:15px 16px;min-height:113px}.metric-top{display:flex;justify-content:space-between;align-items:center;color:#8791a2;font-size:10px;font-weight:500}.metric-icon{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-size:13px}.metric-icon.blue{background:#edf2ff;color:#4778eb}.metric-icon.violet{background:#f3efff;color:#936ce0}.metric-icon.green{background:#eaf8f3;color:#28a27f}.metric-icon.orange{background:#fff4e7;color:#dd9b42}.metric-card>strong{display:block;font:700 20px Manrope,sans-serif;letter-spacing:-.4px;color:#26334a;margin:11px 0 5px}.metric-bottom{font-size:9px;color:#a0a8b6}.positive{color:#199b74!important}.negative{color:#dd6862!important}.content-grid{display:grid;grid-template-columns:minmax(0,1.72fr) minmax(280px,1fr);gap:14px;margin-bottom:15px}.card{padding:17px 18px}.card-heading{display:flex;align-items:flex-start;justify-content:space-between}.card-heading h2{font:700 13px Manrope,sans-serif;color:#2b374d;margin:0}.card-heading p{font-size:9px;color:#9aa3b2;margin:5px 0 0}.pill{font-size:9px;color:#6a7eb4;background:#f1f4fb;border-radius:20px;padding:5px 8px}.performance-total{font:700 21px Manrope,sans-serif;letter-spacing:-.4px;margin:13px 0 0;color:#26334a}.range-chip{font:500 9px 'DM Sans';letter-spacing:0;border:1px solid #e9edf3;border-radius:5px;color:#8993a3;padding:5px 7px;margin-left:11px;vertical-align:4px}.chart-area{height:192px;margin-top:8px}.chart-empty{height:100%;display:grid;place-items:center;text-align:center;color:#9aa3b2;font-size:10px;padding:15px}.chart-footer{border-top:1px solid #f0f2f6;padding-top:10px;display:flex;justify-content:space-between;color:#9aa3b2;font-size:9px}.chart-footer>span:first-child{display:flex;align-items:center;gap:6px}.legend-dot{width:7px;height:7px;border-radius:50%;display:inline-block}.legend-dot.blue{background:#4778eb}.allocation-card{display:flex;flex-direction:column}.donut-wrap{height:153px;width:100%;max-width:210px;position:relative;margin:7px auto 4px}.donut-center{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;pointer-events:none}.donut-center span{color:#9aa3b2;font-size:9px}.donut-center b{font:700 14px Manrope;color:#344159;margin-top:4px}.allocation-legend{display:grid;gap:8px}.legend-row{display:grid;grid-template-columns:8px 1fr auto 43px;align-items:center;gap:7px;font-size:9px;color:#68748a}.legend-row b{font-size:9px;color:#46536a}.legend-row small{text-align:right;color:#a0a8b6;font-size:9px}.c0{background:#4778eb}.c1{background:#23a78b}.c2{background:#f0ad58}.c3{background:#aa83ed}.holdings-card{padding:17px 0 0;margin-bottom:15px}.holdings-heading{padding:0 18px 14px;align-items:center}.count-pill{margin-left:5px;background:#f0f3f8;border-radius:9px;padding:2px 6px;color:#7e8ba2;font-size:8px}.table-actions{display:flex;align-items:center;gap:8px}.search{height:29px;width:150px;border:1px solid #e7ebf1;border-radius:6px;display:flex;align-items:center;padding:0 8px;gap:5px;color:#99a2b1}.search input{border:0;outline:0;width:100%;font-size:9px;background:transparent}.table-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}thead{background:#fafbfd}th{text-align:left;padding:9px 12px;color:#a0a8b6;font-size:8px;letter-spacing:.55px;font-weight:700}th:first-child,td:first-child{padding-left:18px}td{border-top:1px solid #f0f2f6;padding:10px 12px;color:#58647a;font-size:9px}.asset-cell{display:flex;align-items:center;gap:8px}.asset-icon{width:27px;height:27px;border-radius:8px;display:grid;place-items:center;font:700 10px Manrope}.asset-icon.stock{background:#edf2ff;color:#5078da}.asset-icon.crypto{background:#fff4e4;color:#d49a38}.asset-cell b,.asset-cell span{display:block}.asset-cell b{color:#344158;font-size:10px}.asset-cell span{font-size:8px;color:#a1a9b6;margin-top:3px}.muted{color:#aeb5c0}.freshness{color:#a2aab7;font-size:8px;display:flex;gap:5px;align-items:center}.freshness i{background:#eeb855;width:5px;height:5px}.table-footer{border-top:1px solid #eff1f5;padding:10px 18px;color:#a0a8b6;font-size:8px;display:flex;justify-content:space-between}.table-empty{padding:24px;text-align:center;color:#9ba4b3}.activity-card{padding-bottom:3px}.activity-list{margin-top:12px}.activity-row{min-height:51px;border-top:1px solid #f0f2f6;display:flex;align-items:center;gap:10px}.activity-icon{width:27px;height:27px;border-radius:8px;display:grid;place-items:center;font-size:13px}.activity-icon.buy{background:#eaf8f3;color:#23a47c}.activity-icon.sell{background:#fff0ef;color:#d66f66}.activity-main{flex:1}.activity-main b,.activity-main span{display:block}.activity-main b{font-size:10px;color:#435068}.activity-main span{font-size:8px;color:#a0a8b6;margin-top:4px}.activity-qty{font-size:9px;color:#8c96a7}.activity-value{font-size:10px;color:#465269;min-width:85px;text-align:right}.page-footer{display:flex;justify-content:space-between;padding:18px 1px 0;color:#a4acb9;font-size:8px}.empty-state{background:#fff;border:1px dashed #dce2ec;border-radius:12px;min-height:310px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}.empty-icon{width:46px;height:46px;border-radius:13px;background:#edf2ff;color:#4778eb;display:grid;place-items:center;font-size:22px}.empty-state h2{font:700 17px Manrope;margin:14px 0 5px}.empty-state p{font-size:11px;color:#8e98a8;margin:0 0 15px}.loading-line{font-size:10px;color:#8c96a7;padding:8px 2px}.loading-line i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#4778eb;margin-right:6px;animation:pulse 1s infinite alternate}@keyframes pulse{to{opacity:.25}}.modal-backdrop{position:fixed;inset:0;background:#1d2b4366;z-index:10;display:grid;place-items:center;padding:18px}.modal{width:min(430px,100%);background:#fff;border-radius:12px;padding:19px;box-shadow:0 20px 65px #24345233}.modal-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:17px}.modal-header h2{font:700 15px Manrope;margin:0;color:#2c3850}.modal-header button{border:0;background:none;font-size:22px;color:#8f99a9}.modal form{display:grid;gap:12px}.modal label{display:grid;gap:6px;font-size:10px;font-weight:600;color:#68748a}.modal input{height:36px;border:1px solid #e2e7ef;border-radius:6px;padding:0 10px;font-size:11px;outline:none}.modal input:focus{border-color:#7899ef}.modal-note{font-size:9px;color:#9aa3b2;line-height:1.5}.modal-submit{width:100%;margin-top:3px}.form-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.segmented{display:flex;background:#f1f3f8;border-radius:7px;padding:3px}.segmented button{flex:1;border:0;background:transparent;padding:7px;border-radius:5px;font-size:10px;color:#7e899b}.segmented button.chosen{background:#fff;color:#3f6fdf;box-shadow:0 1px 4px #21334c18}
+ 
+ @media(max-width:1150px){.sidebar{width:205px}.main-content{margin-left:205px}.page-wrap{padding:27px 24px}.topbar{padding:0 24px}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.connection-panel{grid-template-columns:1fr 1fr}.content-grid{grid-template-columns:minmax(0,1.4fr) minmax(260px,1fr)}}@media(max-width:820px){.sidebar{width:62px;padding:20px 8px}.brand{padding:0 8px}.brand>span,.workspace-label,.nav-item:not(.active),.nav-item.active{font-size:0}.nav-item{justify-content:center;padding:11px 0}.nav-icon{font-size:18px}.sidebar nav{margin-top:36px}.sidebar .help-card,.profile-copy,.profile .dots{display:none}.profile{justify-content:center}.main-content{margin-left:62px}.content-grid{grid-template-columns:1fr}.allocation-card{min-height:310px}.allocation-legend{max-width:360px;width:100%;margin:0 auto}.page-heading{align-items:flex-start;gap:16px}.heading-actions{flex-direction:column;align-items:stretch}.topbar{height:56px}.market-status{display:none}}@media(max-width:560px){.page-wrap{padding:22px 13px}.topbar{padding:0 14px}.breadcrumbs{font-size:9px}.page-heading{display:block}.page-heading h1{font-size:20px}.heading-actions{flex-direction:row;margin-top:15px}.portfolio-toolbar{align-items:flex-start;gap:12px;flex-direction:column}.toolbar-right{width:100%;justify-content:space-between}.last-updated{display:none}.metric-grid{gap:8px}.metric-card{padding:12px;min-height:104px}.metric-card>strong{font-size:16px}.metric-top{font-size:9px}.metric-bottom{font-size:8px}.card{padding:14px}.holdings-card{padding:15px 0 0}.holdings-heading{align-items:flex-start;gap:10px;flex-direction:column}.table-actions{width:100%}.search{flex:1}.table-footer{gap:8px;line-height:1.4}.table-footer span:last-child{text-align:right}.connection-panel{grid-template-columns:1fr}.page-footer{gap:8px;line-height:1.4}.activity-qty{display:none}.activity-value{min-width:70px}.demo-banner{align-items:flex-start}.demo-banner button{white-space:nowrap}}
++
++/* TV2: prices and alerts */
++button.nav-item{border:0;background:transparent;text-align:left;width:100%}button.nav-item.active{background:#eef3ff}
++.quote-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:15px}.quote{display:grid;gap:7px;justify-items:start;align-content:start;text-align:left;color:#68748a;font-size:11px}.quote strong{font:700 20px Manrope,sans-serif;color:#26334a}.quote small{font-size:9px;color:#8b95a6}.quote.chosen{border-color:#4778eb;box-shadow:0 0 0 1px #4778eb}
++.tag{font-size:9px;font-weight:700;border-radius:5px;padding:3px 7px;background:#f0f3f8;color:#68748a}.tag.fresh{background:#eaf8f3;color:#17795b}.tag.stale{background:#fff4e7;color:#9a641b}.tag.invalid{background:#fff0ef;color:#b74b47}
++.market-card{margin-bottom:15px}.market-card .table-scroll{margin-top:12px}.row-actions{display:flex;gap:6px}
++.modal select{height:36px;border:1px solid #e2e7ef;border-radius:6px;padding:0 8px;font-size:11px;background:#fff}
++@media(max-width:820px){.quote-grid{grid-template-columns:repeat(2,minmax(0,1fr))}button.nav-item.active{font-size:0}}
+diff --git a/infrastructure/market_alerts.yaml b/infrastructure/market_alerts.yaml
+new file mode 100644
+index 0000000..9872232
+--- /dev/null
++++ b/infrastructure/market_alerts.yaml
+@@ -0,0 +1,58 @@
++AWSTemplateFormatVersion: '2010-09-09'
++Transform: AWS::Serverless-2016-10-31
++Description: TV2 price and alert API. Uses existing tables and bucket; creates no IAM roles.
++
++Parameters:
++  Environment: { Type: String, AllowedValues: [dev, test, prod], Default: dev }
++  LabRoleArn: { Type: String }
++  CognitoUserPoolArn: { Type: String, Description: Same user pool as the TV1 API. }
++  ApiAllowedOrigin: { Type: String, Default: 'https://investment-portfolio-tracking-and-p.vercel.app' }
++  AlertRulesTableName: { Type: String, Default: AlertRules }
++  AlertHistoryTableName: { Type: String, Default: AlertHistory }
++  LatestPricesTableName: { Type: String, Default: LatestPrices }
++  PriceHistoryBucket: { Type: String }
++
++Resources:
++  MarketApi:
++    Type: AWS::Serverless::Api
++    Properties:
++      StageName: !Ref Environment
++      EndpointConfiguration: REGIONAL
++      Cors:
++        AllowOrigin: !Sub "'${ApiAllowedOrigin}'"
++        AllowHeaders: "'Authorization,Content-Type'"
++        AllowMethods: "'GET,POST,PATCH,DELETE,OPTIONS'"
++      Auth:
++        DefaultAuthorizer: CognitoAuthorizer
++        AddDefaultAuthorizerToCorsPreflight: false
++        Authorizers:
++          CognitoAuthorizer: { UserPoolArn: !Ref CognitoUserPoolArn }
++
++  MarketApiFunction:
++    Type: AWS::Serverless::Function
++    Properties:
++      CodeUri: ../.build/tv2api/
++      Handler: backend.alerts.api.lambda_handler
++      Runtime: python3.12
++      Timeout: 20
++      MemorySize: 256
++      Role: !Ref LabRoleArn
++      Environment:
++        Variables:
++          CORS_ALLOW_ORIGIN: !Ref ApiAllowedOrigin
++          ALERT_RULES_TABLE: !Ref AlertRulesTableName
++          ALERT_HISTORY_TABLE: !Ref AlertHistoryTableName
++          LATEST_PRICES_TABLE: !Ref LatestPricesTableName
++          PRICE_HISTORY_BUCKET: !Ref PriceHistoryBucket
++      Events:
++        Price: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/prices/{symbol}", Method: GET } }
++        PriceHistory: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/prices/{symbol}/history", Method: GET } }
++        ListAlerts: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: /alerts, Method: GET } }
++        CreateAlert: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: /alerts, Method: POST } }
++        AlertHistory: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: /alerts/history, Method: GET } }
++        ChangeAlert: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/alerts/{id}", Method: PATCH } }
++        DeleteAlert: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/alerts/{id}", Method: DELETE } }
++
++Outputs:
++  MarketApiUrl:
++    Value: !Sub 'https://${MarketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${Environment}'
+diff --git a/scripts/stage_tv2_api.py b/scripts/stage_tv2_api.py
+new file mode 100644
+index 0000000..6bcebad
+--- /dev/null
++++ b/scripts/stage_tv2_api.py
+@@ -0,0 +1,14 @@
++"""Gom code cần cho Lambda TV2 vào .build/tv2api trước khi `sam build`."""
++import shutil
++from pathlib import Path
++
++root = Path(__file__).resolve().parents[1]
++target = root / ".build" / "tv2api"
++shutil.rmtree(target, ignore_errors=True)
++(target / "backend").mkdir(parents=True)
++shutil.copy(root / "backend" / "__init__.py", target / "backend")
++for package in ("alerts", "storage", "market_data"):
++    shutil.copytree(root / "backend" / package, target / "backend" / package,
++                    ignore=shutil.ignore_patterns("__pycache__"))
++(target / "requirements.txt").write_text("# boto3 có sẵn trong Lambda runtime\n", encoding="utf-8")
++print("Staged", target)

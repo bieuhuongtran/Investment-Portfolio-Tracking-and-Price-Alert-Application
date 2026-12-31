@@ -1,0 +1,58 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: TV2 price and alert API. Uses existing tables and bucket; creates no IAM roles.
+
+Parameters:
+  Environment: { Type: String, AllowedValues: [dev, test, prod], Default: dev }
+  LabRoleArn: { Type: String }
+  CognitoUserPoolArn: { Type: String, Description: Same user pool as the TV1 API. }
+  ApiAllowedOrigin: { Type: String, Default: 'https://investment-portfolio-tracking-and-p.vercel.app' }
+  AlertRulesTableName: { Type: String, Default: AlertRules }
+  AlertHistoryTableName: { Type: String, Default: AlertHistory }
+  LatestPricesTableName: { Type: String, Default: LatestPrices }
+  PriceHistoryBucket: { Type: String }
+
+Resources:
+  MarketApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref Environment
+      EndpointConfiguration: REGIONAL
+      Cors:
+        AllowOrigin: !Sub "'${ApiAllowedOrigin}'"
+        AllowHeaders: "'Authorization,Content-Type'"
+        AllowMethods: "'GET,POST,PATCH,DELETE,OPTIONS'"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuthorizer: { UserPoolArn: !Ref CognitoUserPoolArn }
+
+  MarketApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../.build/tv2api/
+      Handler: backend.alerts.api.lambda_handler
+      Runtime: python3.12
+      Timeout: 20
+      MemorySize: 256
+      Role: !Ref LabRoleArn
+      Environment:
+        Variables:
+          CORS_ALLOW_ORIGIN: !Ref ApiAllowedOrigin
+          ALERT_RULES_TABLE: !Ref AlertRulesTableName
+          ALERT_HISTORY_TABLE: !Ref AlertHistoryTableName
+          LATEST_PRICES_TABLE: !Ref LatestPricesTableName
+          PRICE_HISTORY_BUCKET: !Ref PriceHistoryBucket
+      Events:
+        Price: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/prices/{symbol}", Method: GET } }
+        PriceHistory: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/prices/{symbol}/history", Method: GET } }
+        ListAlerts: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: /alerts, Method: GET } }
+        CreateAlert: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: /alerts, Method: POST } }
+        AlertHistory: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: /alerts/history, Method: GET } }
+        ChangeAlert: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/alerts/{id}", Method: PATCH } }
+        DeleteAlert: { Type: Api, Properties: { RestApiId: !Ref MarketApi, Path: "/alerts/{id}", Method: DELETE } }
+
+Outputs:
+  MarketApiUrl:
+    Value: !Sub 'https://${MarketApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${Environment}'
